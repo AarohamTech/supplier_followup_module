@@ -9,7 +9,7 @@ import {
   ChevronRight,
   Inbox,
   Search,
-} from "lucide-react";
+} from "@/components/icons";
 
 // Varied widths so skeleton rows read as text, not as a grid of bars.
 const SKELETON_WIDTHS = ["w-24", "w-32", "w-16", "w-28", "w-20", "w-36"];

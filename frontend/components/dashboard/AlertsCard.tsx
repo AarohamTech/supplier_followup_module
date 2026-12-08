@@ -1,34 +1,18 @@
 "use client";
 import { useStore } from "@/lib/store";
-import { AlertTriangle, ArrowUpRight } from "lucide-react";
-import Link from "next/link";
+import { Meter, Panel, PanelLink, SignalShape } from "./viz";
 
+// Each alert as a share of all open lines, so the size of the problem is visible.
 export default function AlertsCard() {
   const k = useStore((s) => s.kpis);
+  const total = k?.total_records ?? 0;
   return (
-    <div className="card flex min-h-40 flex-col p-4">
-      <div className="flex items-center gap-2">
-        <div className="h-8 w-8 rounded-md bg-red-50 grid place-content-center">
-          <AlertTriangle size={16} className="text-signal-red" />
-        </div>
-        <div className="text-sm font-medium">System Alerts</div>
+    <Panel title="System Alerts" action={<PanelLink href="/black-followups">View black follow-ups</PanelLink>} className="min-h-40">
+      <div className="flex flex-col gap-1">
+        <Meter label="Black" value={k?.black_count ?? 0} max={total} mark={<SignalShape signal="BLACK" />} fill="rgb(var(--signal-black))" />
+        <Meter label="Red (Overdue)" value={k?.red_count ?? 0} max={total} mark={<SignalShape signal="RED" />} fill="rgb(var(--signal-red))" delay={60} />
+        <Meter label="HI Follow-up Required" value={k?.ai_required_count ?? 0} max={total} fill="rgb(var(--brand-muted))" delay={120} />
       </div>
-      <div className="mt-3 space-y-1">
-        <Row label="Black" value={k?.black_count ?? 0} tone="red" />
-        <Row label="Red (Overdue)" value={k?.red_count ?? 0} tone="red" />
-        <Row label="HI Follow-up Required" value={k?.ai_required_count ?? 0} />
-      </div>
-      <Link href="/black-followups" className="mt-auto inline-flex items-center gap-1 pt-4 text-xs font-semibold text-signal-red hover:text-red-700 active:scale-[0.98]">
-        View black follow-ups <ArrowUpRight size={13} />
-      </Link>
-    </div>
-  );
-}
-function Row({ label, value, tone }: { label: string; value: number; tone?: "red" }) {
-  return (
-    <div className="flex justify-between text-sm">
-      <span className="text-brand-muted">{label}</span>
-      <span className={"font-medium " + (tone === "red" ? "text-signal-red" : "")}>{value}</span>
-    </div>
+    </Panel>
   );
 }

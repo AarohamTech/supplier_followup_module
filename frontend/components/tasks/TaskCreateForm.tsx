@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Bell, FileText, Loader2, UserPlus, X } from "lucide-react";
+import { Bell, FileText, Loader2, UserPlus, X } from "@/components/icons";
 
 import { AttachButton, AttachmentDropArea } from "@/components/attachments/Attachments";
 import { AssigneePicker, WatcherPicker } from "@/components/tasks/AssigneePicker";

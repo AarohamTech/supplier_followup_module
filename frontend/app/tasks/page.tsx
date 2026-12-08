@@ -28,7 +28,7 @@ import {
   Settings2,
   PanelRightClose,
   PanelRightOpen,
-} from "lucide-react";
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { LanguageToggle, useT } from "@/lib/i18n";

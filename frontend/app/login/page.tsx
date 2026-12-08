@@ -3,10 +3,31 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { Logo, ZanvarMark } from "@/components/brand/Logo";
+import { Logo } from "@/components/brand/Logo";
+import LoginHero from "@/components/login/LoginHero";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
 import type { CompanyBrief } from "@/lib/types";
+
+import s from "./login.module.css";
+
+// Small stroke icons for the form (Lucide-style, 24px grid).
+const ICONS = {
+  user: <><circle cx="12" cy="8" r="4" /><path d="M20 21a8 8 0 0 0-16 0" /></>,
+  lock: <><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: <><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" /><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" /><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" /><line x1="2" x2="22" y1="2" y2="22" /></>,
+  arrow: <><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></>,
+  alert: <><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></>,
+  info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></>,
+};
+function Icon({ name, className }: { name: keyof typeof ICONS; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICONS[name]}
+    </svg>
+  );
+}
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -46,7 +67,12 @@ export default function LoginPage() {
   }, [companyCode]);
 
   const selected = companies.find((c) => c.code === companyCode) ?? null;
-  const brandName = selected?.brand_name || "H-Connect";
+  const tone = selected?.theme === "blue" ? "blue" : "red";
+  const selectedIndex = Math.max(0, companies.findIndex((c) => c.code === companyCode));
+
+  // UI-only state (no effect on sign-in)
+  const [showPassword, setShowPassword] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,84 +88,143 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-brand-surface px-4">
-      <div className="w-full max-w-sm rounded-lg border border-brand-border bg-card p-8 shadow-card">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex items-center justify-center gap-3">
-            <ZanvarMark size={48} />
-            <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-signal-red/10 text-signal-red">
-              <Logo size={40} />
-            </span>
-          </div>
-          <div className="text-sm font-bold tracking-tight text-brand-dark">{brandName}</div>
-          <h1 className="text-lg font-bold text-signal-red">Supplier Follow-up Agent</h1>
-          <p className="mt-1 text-xs text-brand-muted">Sign in to your account</p>
-        </div>
+    <div className={s.page} data-tone={tone}>
+      <LoginHero tone={tone} />
 
-        {companies.length > 1 && (
-          <div className="mb-4">
-            <label className="mb-1 block text-xs font-medium text-brand-dark">Company</label>
-            <div className="grid grid-cols-2 gap-2">
-              {companies.map((c) => {
-                const active = c.code === companyCode;
-                return (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => setCompanyCode(c.code)}
-                    className={
-                      active
-                        ? "rounded-md border border-signal-red bg-signal-red/10 px-3 py-2 text-sm font-medium text-signal-red"
-                        : "rounded-md border border-brand-border bg-card px-3 py-2 text-sm text-brand-muted hover:bg-subtle"
-                    }
-                  >
-                    {c.display_name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-brand-dark">Email or username</label>
-            <input
-              type="text"
-              required
-              autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="input"
-              placeholder="you@example.com or PRAMOD"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-brand-dark">Password</label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="input"
-              placeholder="Password"
-            />
+      <section className={s.panel}>
+        <div className={s.aurora} aria-hidden="true" />
+        <div className={s.card}>
+          <div className={`${s.logos} ${s.rise}`} style={{ "--i": 0 } as React.CSSProperties}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/zanvar-logo.png" alt="Zanvar Group" />
+            <i aria-hidden="true" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/hariom-mark-noborder.png" alt="Hariom Tech" />
           </div>
 
-          {error && (
-            <div className="rounded-md bg-signal-red/10 px-3 py-2 text-xs text-signal-red">{error}</div>
-          )}
+          <div className={`${s.head} ${s.rise}`} style={{ "--i": 1 } as React.CSSProperties}>
+            <div className={s.eyebrow}>Supplier Follow-up Agent</div>
+            <h1>Welcome back</h1>
+            <p>Sign in to your H-Connect account.</p>
+          </div>
 
-          <button type="submit" disabled={submitting} className="btn-primary w-full">
-            {submitting && (
-              <span className="text-white">
-                <Logo size={16} animated />
-              </span>
+          <form onSubmit={onSubmit} className={s.rise} style={{ "--i": 2 } as React.CSSProperties}>
+            {companies.length > 1 && (
+              <div className={s.group}>
+                <span className={s.label} id="login-company">Company</span>
+                <div
+                  className={s.seg}
+                  role="radiogroup"
+                  aria-labelledby="login-company"
+                  style={{ "--n": companies.length, "--i": selectedIndex } as React.CSSProperties}
+                >
+                  <span className={s.segInd} aria-hidden="true" />
+                  {companies.map((c) => (
+                    <button
+                      key={c.code}
+                      type="button"
+                      role="radio"
+                      aria-checked={c.code === companyCode}
+                      onClick={() => setCompanyCode(c.code)}
+                    >
+                      {c.theme === "red" ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src="/brand/hariom-mark.png" alt="" />
+                      ) : (
+                        <span className={s.dot} />
+                      )}
+                      <span>{c.display_name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
-            {submitting ? "Signing in..." : "Sign in"}
-          </button>
-        </form>
-      </div>
+
+            <div className={s.group}>
+              <label className={s.label} htmlFor="login-user">Email or username</label>
+              <div className={s.field}>
+                <Icon name="user" className={s.lead} />
+                <input
+                  id="login-user"
+                  type="text"
+                  required
+                  autoFocus
+                  autoComplete="username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com or PRAMOD"
+                />
+              </div>
+            </div>
+
+            <div className={s.group}>
+              <div className={s.row}>
+                <label className={s.label} htmlFor="login-password">Password</label>
+                <button
+                  type="button"
+                  className={s.forgot}
+                  aria-expanded={forgotOpen}
+                  aria-controls="login-forgot-note"
+                  onClick={() => setForgotOpen((o) => !o)}
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div className={s.field}>
+                <Icon name="lock" className={s.lead} />
+                <input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                />
+                <button
+                  type="button"
+                  className={s.eye}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((v) => !v)}
+                >
+                  <Icon name={showPassword ? "eyeOff" : "eye"} />
+                </button>
+              </div>
+              <div id="login-forgot-note" className={`${s.note} ${forgotOpen ? s.noteOpen : ""}`}>
+                <div>
+                  <div className={s.noteBox} role="note">
+                    <Icon name="info" />
+                    <span>
+                      <b>Ask your H-Connect administrator to reset it.</b> If your account has an email
+                      address, the new password is emailed to you, and you&apos;ll be asked to change it
+                      when you sign in.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {error && (
+              <div key={error} className={s.err} role="alert">
+                <Icon name="alert" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <button type="submit" disabled={submitting} className={s.btn}>
+              {submitting && <Logo size={18} animated />}
+              <span>{submitting ? "Signing in..." : "Sign in"}</span>
+              {!submitting && <Icon name="arrow" className={s.arrow} />}
+            </button>
+          </form>
+
+          <div className={`${s.powered} ${s.rise}`} style={{ "--i": 3 } as React.CSSProperties}>
+            <Logo size={14} />
+            Built by <b>Harmony</b>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

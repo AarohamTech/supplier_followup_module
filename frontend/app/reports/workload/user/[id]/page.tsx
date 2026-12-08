@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowLeft, Loader2, ShieldCheck, UserRound } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

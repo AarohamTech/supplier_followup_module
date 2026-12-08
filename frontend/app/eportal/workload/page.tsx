@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, PieChart } from "lucide-react";
+import { Loader2, PieChart } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

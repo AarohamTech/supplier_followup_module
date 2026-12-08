@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Loader2, PieChart, RefreshCcw, ShieldCheck, Search } from "lucide-react";
+import { ChevronRight, Loader2, PieChart, RefreshCcw, ShieldCheck, Search } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

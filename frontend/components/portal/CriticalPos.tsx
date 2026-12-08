@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ShieldAlert } from "@/components/icons";
 
 import { fmtDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { PortalPo } from "@/lib/types";
 
 /** Live HH/MM/SS overdue counter for one black PO. */
-function Countdown({ due, now }: { due: number; now: number }) {
+export function Countdown({ due, now }: { due: number; now: number }) {
   const { t } = useT();
   const diff = due - now;
   const overdue = diff < 0;

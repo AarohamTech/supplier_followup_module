@@ -26,6 +26,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from app.core.roles import Role  # noqa: E402
 from app.database import Base  # noqa: E402
 from app.models import (  # noqa: E402,F401
+    CommitmentRequest,
     CommunicationMessage,
     CommunicationTask,
     ProcurementRecord,
@@ -40,7 +41,7 @@ from app.schemas.portal import (  # noqa: E402
     PortalCommitmentSubmit,
     PortalEscalateIn,
 )
-from app.services import po_ack_service, po_followup_service, user_service  # noqa: E402
+from app.services import commitment_approval_service, po_ack_service, po_followup_service, user_service  # noqa: E402
 
 ACME = "ACME TOOLS"
 BETA = "BETA PARTS"
@@ -214,7 +215,8 @@ class VendorPoGroupingTests(unittest.TestCase):
             self.assertEqual(mats[c.id].commitment_remark, "on 012738")
             self.assertIsNone(mats[b.id].commitment_remark)
 
-            # Saving via the anchor URL updates the line's OWN counter row in place.
+            # Saving via the anchor URL raises an approval request; approval then
+            # updates the line's OWN counter row in place.
             out = portal.submit_commitments(
                 "012736",
                 PortalCommitmentSubmit(items=[PortalCommitmentItem(
@@ -222,7 +224,11 @@ class VendorPoGroupingTests(unittest.TestCase):
                     supplier_remark="updated")]),
                 user=sup, db=db,
             )
-            self.assertEqual({m.procurement_record_id: m.commitment_remark for m in out}[c.id], "updated")
+            after = {m.procurement_record_id: m for m in out}[c.id]
+            self.assertEqual((after.approval_state, after.commitment_remark), ("PENDING", "on 012738"))
+            req = db.scalar(select(CommitmentRequest))
+            commitment_approval_service.approve(db, req, user=sup)
+            db.commit()
             rows = db.scalars(select(SupplierMaterialCommitment)).all()
             self.assertEqual(len(rows), 2)  # no duplicate row under the anchor counter
             row = next(r for r in rows if r.material_name == "SPOT FACE RH")
@@ -317,7 +323,7 @@ class VendorPoGroupingTests(unittest.TestCase):
                 ]),
                 user=acme, db=db,
             )
-            rows = db.scalars(select(SupplierMaterialCommitment)).all()
+            rows = db.scalars(select(CommitmentRequest)).all()
             self.assertEqual([(r.supplier_name, r.supplier_po_no) for r in rows], [(ACME, "012736")])
 
     # 7 — PO details stay correct after grouping.

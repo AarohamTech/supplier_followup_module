@@ -41,8 +41,8 @@ import {
   Bell,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Inbox,
+  Info,
   Loader2,
   Mail,
   MessagesSquare,
@@ -55,7 +55,7 @@ import {
   Sparkles,
   UserPlus,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Hub data adapter — every data dependency the Hub needs, so the same component
@@ -1168,6 +1168,22 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     });
   };
 
+  // ── Chat-layout UI state (presentation only; no data is loaded here) ──
+  // The selected supplier's row drops down to its POs; clicking it again folds it.
+  const [collapsedSupplier, setCollapsedSupplier] = useState<string | null>(null);
+  // The right panel slides; keep the last panel's content on screen while it closes.
+  const panelKind: "hi" | "details" | null = hiOpen ? "hi" : detailsOpen ? "details" : null;
+  const lastPanelRef = useRef<"hi" | "details">("details");
+  if (panelKind) lastPanelRef.current = panelKind;
+  const shownPanel = panelKind ?? lastPanelRef.current;
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    if (panelKind) el.removeAttribute("inert");
+    else el.setAttribute("inert", "");
+  }, [panelKind]);
+
   const noPo = !activePo || !activeSupplier;
 
   const sourceToggle = showCustomers ? (
@@ -1196,336 +1212,311 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     );
   }
 
+  const openTaskCount = contextTasks.filter((tk) => tk.status !== "DONE").length;
+
   return (
-    <div className="-m-5 flex h-[calc(100vh-65px)] flex-col bg-brand-surface sm:-m-6 lg:-m-8">
-      {/* ── Header ───────────────────────────────────────────────────────── */}
-      <header className="flex flex-wrap items-center gap-3 border-b border-brand-border bg-card px-6 py-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-red-50 text-signal-red">
-          <MessagesSquare size={17} />
-        </span>
-        <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold text-brand-dark">{t("Communication Hub")}</h1>
-          <p className="hidden text-xs text-brand-muted sm:block">
-            {t("Triage replies, PO risk and next actions in one place.")}
-          </p>
-        </div>
-
-        {sourceToggle}
-
-        <button onClick={loadAll} className="btn-outline ml-auto h-9" disabled={loading}>
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCcw size={14} />}
-          <span className="hidden sm:inline">{t("Refresh")}</span>
-        </button>
-        <button className="btn-primary h-9" onClick={seedAssign}>
-          <Plus size={14} />
-          <span className="hidden sm:inline">{t("Compose Task")}</span>
-        </button>
-      </header>
-
-      {/* ── Filter tabs (slim) ───────────────────────────────────────────── */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-brand-border bg-card px-6 py-2">
-        {QUEUE_FILTERS.map((f) => {
-          const count =
-            f.key === "drafts"
-              ? kpis.drafts
-              : f.key === "delayed"
-                ? kpis.delayed
-                : f.key === "tasks"
-                  ? kpis.openTasks
-                  : f.key === "all"
-                    ? supplierList.length
-                    : kpis.drafts + kpis.delayed + kpis.openTasks;
-          const active = queueFilter === f.key;
-          return (
+    <div className="-m-5 flex h-[calc(100vh-65px)] overflow-hidden bg-brand-surface sm:-m-6 lg:-m-8">
+      {/* ── Chat list: suppliers; the selected one drops down to its POs ──── */}
+      <aside className="flex w-[340px] min-w-[300px] shrink-0 flex-col overflow-hidden border-r border-brand-border bg-card">
+        <div className="flex flex-col gap-3 px-4 pb-2 pt-4">
+          <div className="flex items-center gap-1">
+            <h1 className="min-w-0 flex-1 truncate text-[26px] font-semibold leading-none text-brand-dark">
+              {t("Communication Hub")}
+            </h1>
             <button
-              key={f.key}
-              onClick={() => setQueueFilter(f.key)}
-              title={t(f.description)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                active
-                  ? "bg-red-50 text-signal-red ring-1 ring-signal-red/30"
-                  : "text-brand-muted hover:bg-subtle"
-              }`}
+              onClick={loadAll}
+              disabled={loading}
+              aria-label={t("Refresh")}
+              title={t("Refresh")}
+              className="grid h-9 w-9 place-items-center rounded-full text-brand-muted hover:bg-subtle hover:text-brand-dark active:scale-[0.97] disabled:opacity-50"
             >
-              {t(f.label)}
-              <span
-                className={`rounded-full px-1.5 text-[10px] font-bold ${
-                  active ? "bg-signal-red text-white" : "bg-subtle text-brand-muted"
-                }`}
-              >
-                {count}
-              </span>
+              {loading ? <Loader2 size={17} className="animate-spin" /> : <RefreshCcw size={17} />}
             </button>
-          );
-        })}
-      </div>
-
-      {error && (
-        <div className="mx-6 mt-3 rounded-md border border-red-100 bg-red-50 px-3 py-2 text-sm text-signal-red">
-          {t(error)}
+            <button
+              onClick={seedAssign}
+              aria-label={t("Compose Task")}
+              title={t("Compose Task")}
+              className="grid h-9 w-9 place-items-center rounded-full bg-signal-red text-white hover:bg-red-700 active:scale-[0.97]"
+            >
+              <Plus size={18} />
+            </button>
+          </div>
+          {sourceToggle}
+          <SearchBox value={search} onChange={setSearch} placeholder={t("Search supplier or subject…")} />
+          <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">
+            {QUEUE_FILTERS.map((f) => {
+              const count =
+                f.key === "drafts"
+                  ? kpis.drafts
+                  : f.key === "delayed"
+                    ? kpis.delayed
+                    : f.key === "tasks"
+                      ? kpis.openTasks
+                      : f.key === "all"
+                        ? supplierList.length
+                        : kpis.drafts + kpis.delayed + kpis.openTasks;
+              const active = queueFilter === f.key;
+              return (
+                <button
+                  key={f.key}
+                  onClick={() => setQueueFilter(f.key)}
+                  title={t(f.description)}
+                  aria-pressed={active}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold active:scale-[0.97] ${
+                    active ? "bg-ink text-white" : "bg-subtle text-brand-dark hover:bg-brand-border/60"
+                  }`}
+                >
+                  {t(f.label)}
+                  <span className={`tabular text-xs ${active ? "text-white/70" : "text-brand-muted"}`}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
 
-      {/* ── Workspace ────────────────────────────────────────────────────── */}
-      <div className="flex flex-1 gap-4 overflow-hidden p-4">
-        {/* LEFT — conversation list */}
-        <aside className="flex w-[340px] min-w-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
-          <div className="flex items-center justify-between px-4 py-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wide text-brand-muted">{t("Suppliers")}</span>
-            <span className="text-[11px] text-brand-muted">{filteredSuppliers.length}</span>
-          </div>
-          <div className="px-3 pb-2">
-            <SearchBox value={search} onChange={setSearch} placeholder={t("Search supplier or subject…")} />
-          </div>
+        {error && <div className="mx-3 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-signal-red">{t(error)}</div>}
 
-          <div className="max-h-[44%] overflow-y-auto border-y border-brand-border">
-            {loading && supplierList.length === 0 ? (
-              <EmptyState icon={<Loader2 className="animate-spin" size={18} />}>{t("Loading…")}</EmptyState>
-            ) : filteredSuppliers.length === 0 ? (
-              <EmptyState icon={<Inbox size={20} />}>{t("Nothing in this queue.")}</EmptyState>
-            ) : (
-              filteredSuppliers.map((s) => (
-                <SupplierRow
-                  key={s.supplier_name}
-                  s={s}
-                  active={s.supplier_name === selectedSupplierName}
-                  onClick={() => void handleSelectSupplier(s.supplier_name, s.supplier_id)}
-                />
-              ))
-            )}
-          </div>
-
-          <div className="px-4 py-2.5">
-            <div className="mb-2 truncate text-[11px] text-brand-muted">
-              {activeSupplier ? activeSupplier.supplier_name : t("Select a supplier")}
-            </div>
-            {activeSupplier && (
-              // Segmented toggle: switching swaps which list the panel shows, so
-              // the Other Mails list is never buried below hundreds of POs.
-              <div className="flex rounded-lg border border-brand-border bg-subtle p-0.5 text-xs font-semibold">
-                <button
-                  onClick={() => setPoView("pos")}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                    poView === "pos"
-                      ? "bg-card text-signal-red shadow-sm"
-                      : "text-brand-muted hover:text-brand-dark"
-                  }`}
-                >
-                  {t("Purchase Orders")}
-                  <span
-                    className={`rounded-full px-1.5 text-[10px] font-bold ${
-                      poView === "pos" ? "bg-signal-red text-white" : "bg-card text-brand-muted"
-                    }`}
-                  >
-                    {poList.length}
-                  </span>
-                </button>
-                <button
-                  onClick={() => setPoView("other")}
-                  title={t("Mails with no PO number")}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                    poView === "other"
-                      ? "bg-card text-signal-red shadow-sm"
-                      : "text-brand-muted hover:text-brand-dark"
-                  }`}
-                >
-                  {t("Other")}
-                  <span
-                    className={`rounded-full px-1.5 text-[10px] font-bold ${
-                      poView === "other" || (activeSupplier.non_po_count ?? 0) > 0
-                        ? "bg-signal-red text-white"
-                        : "bg-card text-brand-muted"
-                    }`}
-                  >
-                    {poView === "other" ? otherMails.length : activeSupplier.non_po_count ?? 0}
-                  </span>
-                </button>
-              </div>
-            )}
-            {activeSupplier && poView === "pos" && (
-              <div className="mt-2">
-                <SearchBox value={poSearch} onChange={setPoSearch} placeholder={t("Search PO no. or material…")} />
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 overflow-y-auto border-t border-brand-border">
-            {!activeSupplier ? (
-              <EmptyState icon={<Inbox size={18} />}>{t("Pick a supplier to see its POs.")}</EmptyState>
-            ) : poView === "pos" ? (
-              poList.length === 0 && !loading ? (
-                <EmptyState icon={<Inbox size={18} />}>{t("No POs for this supplier.")}</EmptyState>
-              ) : filteredPoList.length === 0 ? (
-                <EmptyState icon={<Inbox size={18} />}>{t("No POs match “{q}”.", { q: poSearch.trim() })}</EmptyState>
-              ) : (
-                filteredPoList.map((p) => (
-                  <PoRow
-                    key={p.procurement_record_id}
-                    p={p}
-                    active={p.procurement_record_id === selectedProcurementId && !inOther}
-                    onClick={() => void handleSelectPo(p.procurement_record_id, p.supplier_name, p.supplier_po_no, p.supplier_po_nos)}
+        <div className="flex-1 overflow-y-auto px-2 pb-3">
+          {loading && supplierList.length === 0 ? (
+            <EmptyState icon={<Loader2 className="animate-spin" size={18} />}>{t("Loading…")}</EmptyState>
+          ) : filteredSuppliers.length === 0 ? (
+            <EmptyState icon={<Inbox size={20} />}>{t("Nothing in this queue.")}</EmptyState>
+          ) : (
+            filteredSuppliers.map((s) => {
+              const isActive = s.supplier_name === selectedSupplierName;
+              const open = isActive && collapsedSupplier !== s.supplier_name;
+              const otherCount = poView === "other" ? otherMails.length : s.non_po_count ?? 0;
+              return (
+                <div key={s.supplier_name} className={`rounded-xl ${open ? "bg-subtle/70" : ""}`}>
+                  <SupplierRow
+                    s={s}
+                    active={isActive}
+                    expanded={open}
+                    onClick={() => {
+                      if (isActive) {
+                        // Same supplier: just open / close its dropdown.
+                        setCollapsedSupplier((c) => (c === s.supplier_name ? null : s.supplier_name));
+                        return;
+                      }
+                      setCollapsedSupplier(null);
+                      void handleSelectSupplier(s.supplier_name, s.supplier_id);
+                    }}
                   />
-                ))
-              )
-            ) : otherMails.length === 0 ? (
-              <EmptyState icon={<Inbox size={18} />}>{t("No mails without a PO for this supplier.")}</EmptyState>
-            ) : (
-              otherMails.map((om) => (
-                <OtherMailRow
-                  key={om.thread_key}
-                  t={om}
-                  active={om.thread_key === selectedOtherKey}
-                  onClick={() => void handleSelectOther(om)}
-                />
-              ))
-            )}
-          </div>
-        </aside>
+                  <Fold open={open}>
+                      {isActive && (
+                        <div className="flex flex-col gap-1 px-2 pb-2.5 pl-[60px]">
+                          {poView === "pos" ? (
+                            <>
+                              {poList.length > 6 && (
+                                <div className="pb-1">
+                                  <SearchBox value={poSearch} onChange={setPoSearch} placeholder={t("Search PO no. or material…")} />
+                                </div>
+                              )}
+                              <div className="max-h-[420px] space-y-1 overflow-y-auto">
+                                {poList.length === 0 ? (
+                                  <div className="px-2.5 py-2 text-[13px] text-brand-muted">
+                                    {loading ? t("Loading…") : t("No POs for this supplier.")}
+                                  </div>
+                                ) : filteredPoList.length === 0 ? (
+                                  <div className="px-2.5 py-2 text-[13px] text-brand-muted">
+                                    {t("No POs match “{q}”.", { q: poSearch.trim() })}
+                                  </div>
+                                ) : (
+                                  filteredPoList.map((p) => (
+                                    <PoRow
+                                      key={p.procurement_record_id}
+                                      p={p}
+                                      active={p.procurement_record_id === selectedProcurementId && !inOther}
+                                      onClick={() => void handleSelectPo(p.procurement_record_id, p.supplier_name, p.supplier_po_no, p.supplier_po_nos)}
+                                    />
+                                  ))
+                                )}
+                              </div>
+                              <button
+                                onClick={() => setPoView("other")}
+                                className="mt-0.5 flex items-center justify-between rounded-lg border border-dashed border-brand-border px-2.5 py-2 text-[13px] text-brand-muted hover:bg-card hover:text-brand-dark active:scale-[0.99]"
+                              >
+                                {t("Mails with no PO number")}
+                                <span className={otherCount > 0 ? "rounded-full bg-signal-red px-1.5 text-[11px] font-bold text-white" : "font-semibold text-brand-dark"}>
+                                  {otherCount}
+                                </span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <div className="max-h-[420px] space-y-1 overflow-y-auto">
+                                {otherMails.length === 0 ? (
+                                  <div className="px-2.5 py-2 text-[13px] text-brand-muted">{t("No mails without a PO for this supplier.")}</div>
+                                ) : (
+                                  otherMails.map((om) => (
+                                    <OtherMailRow
+                                      key={om.thread_key}
+                                      t={om}
+                                      active={om.thread_key === selectedOtherKey}
+                                      onClick={() => void handleSelectOther(om)}
+                                    />
+                                  ))
+                                )}
+                              </div>
+                              <button
+                                onClick={() => setPoView("pos")}
+                                className="mt-0.5 flex items-center justify-between rounded-lg border border-dashed border-brand-border px-2.5 py-2 text-[13px] text-brand-muted hover:bg-card hover:text-brand-dark active:scale-[0.99]"
+                              >
+                                {t("Purchase Orders")}
+                                <span className="font-semibold text-brand-dark">{poList.length}</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                  </Fold>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </aside>
 
-        {/* CENTER — conversation */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
-          {(activePo && activeSupplier) || (inOther && thread) ? (
-            <>
-              {/* Clean single-line thread header */}
-              {activePo && activeSupplier ? (
-                <div className="flex items-center gap-2 border-b border-brand-border px-5 py-3">
-                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SIGNAL_DOT[threadSignal] ?? "bg-subtle"}`} />
-                  <h2 className="truncate font-semibold text-brand-dark">
+      {/* ── Conversation ─────────────────────────────────────────────────── */}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-subtle">
+        {(activePo && activeSupplier) || (inOther && thread) ? (
+          <>
+            {activePo && activeSupplier ? (
+              <header className="glass z-10 flex h-16 shrink-0 items-center gap-3 border-b border-brand-border/70 px-4 sm:px-5">
+                <Avatar name={activeSupplier.supplier_name} signal={threadSignal} size={40} />
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-[17px] font-semibold leading-tight text-brand-dark">
                     PO {activePo.po_ref ?? `#${activePo.supplier_po_no}`}
-                    <span className="ml-2 font-normal text-brand-muted">{activeSupplier.supplier_name}</span>
                   </h2>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${SIGNAL_CHIP[threadSignal] ?? ""}`}>
-                    {SIGNAL_LABEL[threadSignal] ? t(SIGNAL_LABEL[threadSignal]) : threadSignal}
-                  </span>
-                  {activePo.acknowledged_at ? (
-                    <span
-                      className="whitespace-nowrap rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-700 ring-1 ring-emerald-200"
-                      title={t(activePo.acknowledged_via === "portal" ? "Acknowledged in the supplier portal" : "Acknowledged from the email link")}
-                    >
-                      {t("PO ACK {time}", { time: new Date(activePo.acknowledged_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) })}
-                    </span>
-                  ) : (
-                    <span className="whitespace-nowrap rounded bg-subtle px-1.5 py-0.5 text-[10px] font-semibold uppercase text-brand-muted">
-                      {t("Not acknowledged")}
-                    </span>
-                  )}
-                  <span className="ml-2 hidden text-xs text-brand-muted md:inline">
-                    {t(threadMessages.length === 1 ? "{n} message" : "{n} messages", { n: threadMessages.length })}
-                  </span>
-
-                  <div className="ml-auto flex items-center gap-1">
-                    <button
-                      onClick={() => setHeaderMatsOpen((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
-                        headerMatsOpen
-                          ? "border-brand-dark/20 bg-subtle text-brand-dark"
-                          : "border-brand-border text-brand-dark hover:bg-subtle"
-                      }`}
-                      title={t("Materials & committed dates")}
-                    >
-                      <Package size={13} /> {t("Materials")}
-                      <ChevronDown size={12} className={`transition-transform ${headerMatsOpen ? "rotate-180" : ""}`} />
-                    </button>
-                    <button
-                      onClick={() => setDetailsOpen((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
-                        detailsOpen
-                          ? "border-signal-red/30 bg-red-50 text-signal-red"
-                          : "border-brand-border text-brand-dark hover:bg-subtle"
-                      }`}
-                    >
-                      <Sparkles size={13} /> {t("Details")}
-                    </button>
-                    <button
-                      onClick={seedAssign}
-                      className="p-1.5 text-brand-muted hover:text-brand-dark"
-                      title={t("More")}
-                    >
-                      <MoreHorizontal size={18} />
-                    </button>
-                  </div>
+                  <div className="truncate text-[13px] text-brand-muted">{activeSupplier.supplier_name}</div>
                 </div>
-              ) : (
-                /* Non-PO "Other Mails" header — no PO chrome (materials / details / tasks). */
-                <div className="flex items-center gap-2 border-b border-brand-border px-5 py-3">
-                  <Mail size={16} className="shrink-0 text-brand-muted" />
-                  <h2 className="truncate font-semibold text-brand-dark">
-                    {otherSubject}
-                    {otherSupplierName && (
-                      <span className="ml-2 font-normal text-brand-muted">{otherSupplierName}</span>
+                <div className="flex items-center gap-0.5">
+                  <HeaderIcon label={t("Materials & committed dates")} pressed={headerMatsOpen} onClick={() => setHeaderMatsOpen((v) => !v)}>
+                    <Package size={19} />
+                  </HeaderIcon>
+                  <HeaderIcon label={t("HI chat")} pressed={hiOpen} onClick={() => setHiOpen((v) => !v)} disabled={noPo} accent>
+                    <Sparkles size={19} />
+                  </HeaderIcon>
+                  <HeaderIcon label={t("Send Draft")} onClick={() => void handleSendMailNow()} disabled={noPo}>
+                    <Send size={18} />
+                  </HeaderIcon>
+                  <HeaderIcon label={t("Escalate")} onClick={() => void handleEscalate()} disabled={noPo}>
+                    <AlertTriangle size={19} />
+                  </HeaderIcon>
+                  <HeaderIcon label={t("Details & actions")} pressed={detailsOpen && !hiOpen} onClick={() => { setHiOpen(false); setDetailsOpen((v) => (hiOpen ? true : !v)); }} badge={openTaskCount}>
+                    <Info size={19} />
+                  </HeaderIcon>
+                  <HeaderIcon label={t("More")} onClick={seedAssign}>
+                    <MoreHorizontal size={19} />
+                  </HeaderIcon>
+                </div>
+              </header>
+            ) : (
+              /* Non-PO "Other Mails" header — no PO chrome (materials / details / tasks). */
+              <header className="glass z-10 flex h-16 shrink-0 items-center gap-3 border-b border-brand-border/70 px-4 sm:px-5">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-card text-brand-muted ring-1 ring-brand-border">
+                  <Mail size={17} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-[17px] font-semibold leading-tight text-brand-dark">{otherSubject}</h2>
+                  {otherSupplierName && <div className="truncate text-[13px] text-brand-muted">{otherSupplierName}</div>}
+                </div>
+              </header>
+            )}
+
+            {/* Materials & committed dates — drops down from the header */}
+            <div
+              className="grid shrink-0 transition-[grid-template-rows] duration-500 ease-spring"
+              style={{ gridTemplateRows: headerMatsOpen && activePo ? "1fr" : "0fr" }}
+            >
+              <div className="min-h-0 overflow-hidden">
+                {activePo && (
+                  <div className="border-b border-brand-border bg-card px-5 py-3">
+                    {(activePo.materials?.length ?? 0) === 0 ? (
+                      <div className="text-sm text-brand-muted">{t("No materials on this PO.")}</div>
+                    ) : (
+                      <div className="max-h-56 overflow-auto">
+                        <table className="min-w-full text-left text-[13px]">
+                          <thead>
+                            <tr className="text-xs text-brand-muted">
+                              <th className="py-1.5 pr-4 font-semibold">{t("Material")}</th>
+                              <th className="py-1.5 pr-4 font-semibold">{t("Overdue")}</th>
+                              <th className="py-1.5 font-semibold">{t("Committed date")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(activePo.materials ?? []).map((m: PoFollowupMaterial) => {
+                              const commit =
+                                commitments.find(
+                                  (c) => c.material_name?.toUpperCase() === m.material_name?.toUpperCase(),
+                                ) ?? m.commitment ?? null;
+                              const od = overdueDays(m.due_date);
+                              return (
+                                <tr key={m.procurement_record_id} className="border-t border-brand-border">
+                                  <td className="py-1.5 pr-4 text-brand-dark" title={m.material_name}>
+                                    {m.material_name}
+                                  </td>
+                                  <td className="whitespace-nowrap py-1.5 pr-4">
+                                    {od > 0 ? (
+                                      <span className="font-semibold text-signal-red">{t("{n}d", { n: od })}</span>
+                                    ) : (
+                                      <span className="text-brand-muted">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-1.5 text-brand-dark">
+                                    {commit?.commitment_date ? (
+                                      fmtTableDate(commit.commitment_date)
+                                    ) : (
+                                      <span className="text-brand-muted">{t("Awaiting supplier")}</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
-                  </h2>
-                  <span className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-muted">
-                    {t("No PO")}
-                  </span>
-                  <span className="ml-2 hidden text-xs text-brand-muted md:inline">
-                    {t(threadMessages.length === 1 ? "{n} message" : "{n} messages", { n: threadMessages.length })}
-                  </span>
-                </div>
-              )}
-
-              {/* Materials & committed dates — quick dropdown from the header */}
-              {headerMatsOpen && activePo && (
-                <div className="border-b border-brand-border bg-subtle/70 px-5 py-3">
-                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand-muted">
-                    {t("Materials & committed dates")}
                   </div>
-                  {(activePo.materials?.length ?? 0) === 0 ? (
-                    <div className="text-xs text-brand-muted">{t("No materials on this PO.")}</div>
-                  ) : (
-                    <div className="overflow-x-auto rounded border border-brand-border bg-card">
-                      <table className="min-w-full text-left text-xs">
-                        <thead className="bg-subtle">
-                          <tr className="text-[10px] uppercase tracking-wide text-brand-muted">
-                            <th className="px-3 py-1.5 font-semibold">{t("Material")}</th>
-                            <th className="px-3 py-1.5 font-semibold">{t("Overdue")}</th>
-                            <th className="px-3 py-1.5 font-semibold">{t("Committed date")}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(activePo.materials ?? []).map((m: PoFollowupMaterial) => {
-                            const commit =
-                              commitments.find(
-                                (c) => c.material_name?.toUpperCase() === m.material_name?.toUpperCase(),
-                              ) ?? m.commitment ?? null;
-                            const od = overdueDays(m.due_date);
-                            return (
-                              <tr key={m.procurement_record_id} className="border-t border-brand-border">
-                                <td className="px-3 py-1.5 text-brand-dark" title={m.material_name}>
-                                  {m.material_name}
-                                </td>
-                                <td className="px-3 py-1.5 whitespace-nowrap">
-                                  {od > 0 ? (
-                                    <span className="font-semibold text-signal-red">{t("{n}d", { n: od })}</span>
-                                  ) : (
-                                    <span className="text-brand-muted">—</span>
-                                  )}
-                                </td>
-                                <td className="px-3 py-1.5 text-brand-dark">
-                                  {commit?.commitment_date ? (
-                                    fmtTableDate(commit.commitment_date)
-                                  ) : (
-                                    <span className="text-brand-muted">{t("Awaiting supplier")}</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
+            </div>
 
-              {/* Thread — generous breathing room */}
-              <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6 lg:px-10">
-                {threadMessages.length === 0 ? (
-                  <EmptyState icon={<MessagesSquare size={22} />}>
-                    {inOther ? t("No messages in this thread yet.") : t("No emails for this PO yet.")}
-                  </EmptyState>
+            {/* Thread */}
+            <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
+              {/* Pinned facts */}
+              <div className="mb-5 flex flex-wrap items-center justify-center gap-1.5">
+                {activePo && activeSupplier ? (
+                  <>
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${SIGNAL_CHIP[threadSignal] ?? "bg-card text-brand-dark"}`}>
+                      {SIGNAL_LABEL[threadSignal] ? t(SIGNAL_LABEL[threadSignal]) : threadSignal}
+                    </span>
+                    {activePo.acknowledged_at ? (
+                      <span
+                        className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"
+                        title={t(activePo.acknowledged_via === "portal" ? "Acknowledged in the supplier portal" : "Acknowledged from the email link")}
+                      >
+                        {t("PO ACK {time}", { time: new Date(activePo.acknowledged_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) })}
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-card px-2.5 py-1 text-xs font-medium text-brand-muted">{t("Not acknowledged")}</span>
+                    )}
+                  </>
                 ) : (
-                  threadMessages.map((m) => (
+                  <span className="rounded-full bg-card px-2.5 py-1 text-xs font-semibold text-brand-muted">{t("No PO")}</span>
+                )}
+                <span className="rounded-full bg-card px-2.5 py-1 text-xs font-medium text-brand-muted">
+                  {t(threadMessages.length === 1 ? "{n} message" : "{n} messages", { n: threadMessages.length })}
+                </span>
+              </div>
+
+              {threadMessages.length === 0 ? (
+                <EmptyState icon={<MessagesSquare size={22} />}>
+                  {inOther ? t("No messages in this thread yet.") : t("No emails for this PO yet.")}
+                </EmptyState>
+              ) : (
+                <div className="space-y-3">
+                  {threadMessages.map((m) => (
                     <MailBubble
                       key={String(m.id)}
                       mail={m}
@@ -1545,17 +1536,18 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                           : () => {}
                       }
                     />
-                  ))
-                )}
-                <div ref={threadEndRef} />
-              </div>
+                  ))}
+                </div>
+              )}
+              <div ref={threadEndRef} />
+            </div>
 
-              {/* Composer — minimal. /hi responses now open the HI chat panel (right). */}
-              <div className="border-t border-brand-border px-5 py-3">
-                {/* /hi command hint */}
+            {/* Composer — floating card. /hi responses open the HI chat panel (right). */}
+            <div className="shrink-0 px-3 pb-3 sm:px-5 sm:pb-4">
+              <div className="glass rounded-[20px] p-2.5 shadow-float ring-1 ring-brand-border/70">
                 {/^\/hi\b/i.test(composer) && (
-                  <div className="mb-2 rounded-lg border border-signal-red/20 bg-card p-2 text-[11px] text-brand-muted">
-                    <span className="font-semibold text-signal-red">{t("HI agent")}</span> — {t("try:")}{" "}
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1 text-xs text-brand-muted">
+                    <span className="font-semibold text-signal-red">{t("HI agent")}</span>
                     {[
                       "summarise this",
                       "send a summary to @username",
@@ -1566,154 +1558,175 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                       <button
                         key={ex}
                         onClick={() => setComposer(`/hi ${ex}`)}
-                        className="mr-1 mb-1 inline-block rounded-full border border-brand-border px-2 py-0.5 hover:bg-red-50 hover:text-signal-red"
+                        className="rounded-full border border-brand-border bg-card px-2.5 py-0.5 hover:bg-red-50 hover:text-signal-red"
                       >
                         {t(ex)}
                       </button>
                     ))}
                   </div>
                 )}
-                <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-brand-muted">{t("Templates")}</span>
+                <div className="mb-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
                   {TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.label}
                       onClick={() => setComposer(tpl.body)}
-                      className="rounded-full border border-brand-border px-2.5 py-0.5 text-[11px] font-medium text-brand-muted hover:bg-subtle hover:text-brand-dark"
+                      title={t("Templates")}
+                      className="h-8 shrink-0 rounded-full border border-brand-border bg-card px-3 text-[13px] font-semibold text-brand-dark hover:bg-subtle active:scale-[0.97]"
                     >
                       {t(tpl.label)}
                     </button>
                   ))}
                 </div>
                 <AttachmentDropArea onFiles={(files) => void addFiles(files)}>
-                <div className="relative">
-                  {/* @mention autocomplete dropdown (above the textarea) */}
-                  {mentionQuery !== null && mentionMatches.length > 0 && (
-                    <div className="absolute bottom-full left-0 z-20 mb-1 w-72 overflow-hidden rounded-lg border border-brand-border bg-card shadow-lg">
-                      <div className="border-b border-brand-border px-2 py-1 text-[10px] uppercase tracking-wide text-brand-muted">
-                        {t("Mention a teammate")}
+                  <div className="relative">
+                    {/* @mention autocomplete dropdown (above the textarea) */}
+                    {mentionQuery !== null && mentionMatches.length > 0 && (
+                      <div className="popover-panel absolute bottom-full left-0 z-20 mb-2 w-72 overflow-hidden rounded-xl border border-brand-border bg-card shadow-float [transform-origin:bottom_left]">
+                        <div className="border-b border-brand-border px-3 py-1.5 text-xs text-brand-muted">
+                          {t("Mention a teammate")}
+                        </div>
+                        {mentionMatches.map((a, i) => (
+                          <button
+                            key={`${a.type}-${a.email ?? a.id}-${i}`}
+                            onMouseDown={(e) => { e.preventDefault(); insertMention(a.label); }}
+                            onMouseEnter={() => setMentionIdx(i)}
+                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
+                              i === mentionIdx ? "bg-red-50 text-signal-red" : "text-brand-dark hover:bg-subtle"
+                            }`}
+                          >
+                            <span className="truncate font-medium">{a.label}</span>
+                            <span className="ml-auto shrink-0 text-xs text-brand-muted">{a.type}</span>
+                          </button>
+                        ))}
                       </div>
-                      {mentionMatches.map((a, i) => (
-                        <button
-                          key={`${a.type}-${a.email ?? a.id}-${i}`}
-                          onMouseDown={(e) => { e.preventDefault(); insertMention(a.label); }}
-                          onMouseEnter={() => setMentionIdx(i)}
-                          className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ${
-                            i === mentionIdx ? "bg-red-50 text-signal-red" : "text-brand-dark hover:bg-subtle"
-                          }`}
-                        >
-                          <span className="truncate font-medium">{a.label}</span>
-                          <span className="ml-auto shrink-0 text-[10px] uppercase text-brand-muted">{a.type}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <textarea
-                    ref={composerRef}
-                    value={composer}
-                    onChange={(e) => setComposer(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (mentionQuery !== null && mentionMatches.length > 0) {
-                        if (e.key === "ArrowDown") { e.preventDefault(); setMentionIdx((i) => (i + 1) % mentionMatches.length); return; }
-                        if (e.key === "ArrowUp") { e.preventDefault(); setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length); return; }
-                        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(mentionMatches[mentionIdx].label); return; }
-                        if (e.key === "Escape") { e.preventDefault(); setComposer((prev) => `${prev} `); return; }
-                      }
-                    }}
-                    placeholder={t("Type your message…  (tip: start with /hi to ask the HI agent)")}
-                    className="h-24 w-full resize-none rounded-lg border border-brand-border bg-subtle p-3 pr-28 text-sm outline-none focus:border-signal-red/40 focus:bg-card"
-                  />
-                  <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-                    <AttachButton onFiles={(files) => void addFiles(files)} disabled={replying} />
-                    <button
-                      onClick={() => void handleOutlookReply()}
-                      disabled={!composer.trim() || replying || /^\/hi\b/i.test(composer.trim())}
-                      className="inline-flex items-center gap-1 rounded-md border border-brand-border px-2.5 py-1.5 text-xs font-semibold text-brand-dark hover:bg-subtle disabled:opacity-50"
-                      title={t("Open this reply in Outlook (your own mail app) instead of sending from here")}
-                    >
-                      <Mail size={13} /> Outlook
-                    </button>
-                    {/* HI reply + /hi agent are PO-thread features; hidden on non-PO mails. */}
-                    {!inOther && (
-                      <button
-                        onClick={() => void handleAiReply()}
-                        className="inline-flex items-center gap-1 rounded-md border border-signal-red/30 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-signal-red hover:bg-red-100"
-                        title={t("Generate a Harmony Intelligent reply")}
-                      >
-                        <Sparkles size={13} /> HI
-                      </button>
                     )}
-                    <button
-                      className="rounded-md bg-signal-red p-2 text-white shadow-sm hover:opacity-90 disabled:opacity-50"
-                      disabled={(!composer.trim() && pendingFiles.length === 0) || replying || agentBusy || uploadingCount > 0}
-                      onClick={() => void handleSendReply()}
-                      title={
-                        /^\/hi\b/i.test(composer.trim())
-                          ? t("Ask the HI agent")
-                          : sendAsEmail
-                            ? t("Send by email + post to portal")
-                            : t("Post to supplier portal only")
-                      }
-                    >
-                      <Send size={16} />
-                    </button>
+                    <div className="flex items-end gap-1.5">
+                      <div className="pb-1">
+                        <AttachButton onFiles={(files) => void addFiles(files)} disabled={replying} />
+                      </div>
+                      <textarea
+                        ref={composerRef}
+                        value={composer}
+                        onChange={(e) => setComposer(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (mentionQuery !== null && mentionMatches.length > 0) {
+                            if (e.key === "ArrowDown") { e.preventDefault(); setMentionIdx((i) => (i + 1) % mentionMatches.length); return; }
+                            if (e.key === "ArrowUp") { e.preventDefault(); setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length); return; }
+                            if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(mentionMatches[mentionIdx].label); return; }
+                            if (e.key === "Escape") { e.preventDefault(); setComposer((prev) => `${prev} `); return; }
+                          }
+                        }}
+                        rows={2}
+                        aria-label={t("Message")}
+                        placeholder={t("Type your message…  (tip: start with /hi to ask the HI agent)")}
+                        className="max-h-48 min-h-[44px] flex-1 resize-none rounded-[22px] border border-brand-border bg-card px-4 py-2.5 text-[15px] leading-snug text-brand-dark outline-none [field-sizing:content] placeholder:text-brand-muted focus:border-signal-red/40"
+                      />
+                      <button
+                        onClick={() => void handleOutlookReply()}
+                        disabled={!composer.trim() || replying || /^\/hi\b/i.test(composer.trim())}
+                        aria-label={t("Open this reply in Outlook (your own mail app) instead of sending from here")}
+                        title={t("Open this reply in Outlook (your own mail app) instead of sending from here")}
+                        className="mb-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-full text-brand-dark hover:bg-card active:scale-[0.97] disabled:opacity-40"
+                      >
+                        <Mail size={19} />
+                      </button>
+                      {/* HI reply + /hi agent are PO-thread features; hidden on non-PO mails. */}
+                      {!inOther && (
+                        <button
+                          onClick={() => void handleAiReply()}
+                          aria-label={t("Generate a Harmony Intelligent reply")}
+                          title={t("Generate a Harmony Intelligent reply")}
+                          className="mb-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-full text-signal-red hover:bg-red-50 active:scale-[0.97]"
+                        >
+                          <Sparkles size={19} />
+                        </button>
+                      )}
+                      <button
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-signal-red text-white hover:bg-red-700 active:scale-[0.97] disabled:opacity-40"
+                        disabled={(!composer.trim() && pendingFiles.length === 0) || replying || agentBusy || uploadingCount > 0}
+                        onClick={() => void handleSendReply()}
+                        aria-label={t("Send")}
+                        title={
+                          /^\/hi\b/i.test(composer.trim())
+                            ? t("Ask the HI agent")
+                            : sendAsEmail
+                              ? t("Send by email + post to portal")
+                              : t("Post to supplier portal only")
+                        }
+                      >
+                        {replying ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <PendingAttachments
-                  items={pendingFiles}
-                  uploading={uploadingCount}
-                  onRemove={(id) => setPendingFiles((cur) => cur.filter((f) => f.id !== id))}
-                />
+                  <PendingAttachments
+                    items={pendingFiles}
+                    uploading={uploadingCount}
+                    onRemove={(id) => setPendingFiles((cur) => cur.filter((f) => f.id !== id))}
+                  />
                 </AttachmentDropArea>
-                <label className="mt-2 flex items-center gap-2 text-xs text-brand-muted">
+                <label
+                  className="mt-2 flex w-fit cursor-pointer items-center gap-2 px-1 text-[13px] text-brand-muted"
+                  title={sendAsEmail ? t("(emails them + shows in their portal)") : t("(portal only — they read & reply in their portal)")}
+                >
                   <input
                     type="checkbox"
                     checked={sendAsEmail}
                     onChange={(e) => setSendAsEmail(e.target.checked)}
-                    className="accent-signal-red"
+                    className="peer sr-only"
+                  />
+                  <span
+                    aria-hidden
+                    className="relative h-5 w-9 shrink-0 rounded-full bg-brand-border transition-colors peer-checked:bg-signal-red peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-signal-red/45 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-300 after:ease-spring peer-checked:after:translate-x-4"
                   />
                   {t("Send as email to the supplier")}
-                  <span className="text-brand-muted/70">
-                    {sendAsEmail ? t("(emails them + shows in their portal)") : t("(portal only — they read & reply in their portal)")}
-                  </span>
                 </label>
               </div>
-            </>
-          ) : (
-            <div className="grid flex-1 place-items-center text-brand-muted">
-              <div className="text-center">
-                <MessagesSquare size={34} className="mx-auto mb-2 opacity-40" />
-                <p className="text-sm">{t("Select a purchase order or an Other Mail to view the conversation.")}</p>
-              </div>
             </div>
-          )}
-        </main>
+          </>
+        ) : (
+          <div className="grid flex-1 place-items-center text-brand-muted">
+            <div className="text-center">
+              <MessagesSquare size={34} className="mx-auto mb-2 opacity-40" />
+              <p className="text-sm">{t("Select a purchase order or an Other Mail to view the conversation.")}</p>
+            </div>
+          </div>
+        )}
+      </main>
 
-        {/* RIGHT — HI chat panel (when a /hi command is sent) OR details + actions */}
-        {hiOpen ? (
-          <aside className="flex w-[360px] shrink-0 flex-col overflow-hidden rounded-xl border border-signal-red/30 bg-card shadow-sm">
-            <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Sparkles size={15} className="shrink-0 text-signal-red" />
+      {/* ── Info panel: HI chat or details & actions; slides in from the right ── */}
+      <div
+        ref={panelRef}
+        aria-hidden={!panelKind}
+        className="shrink-0 overflow-hidden border-brand-border bg-card transition-[width] duration-500 ease-spring"
+        style={{ width: panelKind ? 360 : 0, borderLeftWidth: panelKind ? 1 : 0 }}
+      >
+        {shownPanel === "hi" ? (
+          <aside aria-label={t("HI Assistant")} className="flex h-full w-[360px] flex-col">
+            <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-brand-border px-4">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-50 text-signal-red">
+                  <Sparkles size={17} />
+                </span>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-brand-dark">{t("HI Assistant")}</div>
-                  <div className="truncate text-[11px] text-brand-muted">
+                  <div className="text-[15px] font-semibold text-brand-dark">{t("HI Assistant")}</div>
+                  <div className="truncate text-xs text-brand-muted">
                     {activePo ? `PO ${activePo.po_ref ?? `#${activePo.supplier_po_no}`}` : t("Ask about this thread")}
                   </div>
                 </div>
               </div>
               <button
                 onClick={() => setHiOpen(false)}
-                className="rounded-md p-1.5 text-brand-muted hover:bg-subtle"
+                className="grid h-9 w-9 place-items-center rounded-full text-brand-muted hover:bg-subtle active:scale-[0.97]"
+                aria-label={t("Close HI chat")}
                 title={t("Close HI chat")}
               >
-                <X size={16} />
+                <X size={17} />
               </button>
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            <div className="flex-1 space-y-2.5 overflow-y-auto bg-subtle/60 p-3">
               {hiMessages.length === 0 && !agentBusy && (
-                <div className="mt-6 text-center text-xs text-brand-muted">
+                <div className="mt-6 text-center text-[13px] text-brand-muted">
                   {t("Ask HI to summarise the thread, draft a reply, or set up a followup.")}
                 </div>
               )}
@@ -1721,17 +1734,17 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                 <div key={mi} className={msg.role === "user" ? "flex justify-end" : "flex justify-start"}>
                   <div
                     className={
-                      "max-w-[85%] rounded-lg px-3 py-2 text-sm " +
+                      "max-w-[85%] px-3.5 py-2 text-sm " +
                       (msg.role === "user"
-                        ? "bg-signal-red text-white"
-                        : "border border-brand-border bg-subtle/60 text-brand-dark")
+                        ? "rounded-[18px] rounded-br-md bg-signal-red text-white"
+                        : "rounded-[18px] rounded-bl-md bg-card text-brand-dark shadow-card")
                     }
                   >
                     <div className="whitespace-pre-wrap leading-relaxed">{msg.text}</div>
                     {(msg.actions ?? []).map((a, ai) => (
                       <div
                         key={ai}
-                        className="mt-2 flex items-center justify-between gap-2 rounded border border-brand-border bg-card p-2 text-xs text-brand-dark"
+                        className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-brand-border bg-card p-2 text-xs text-brand-dark"
                       >
                         <span className="min-w-0 truncate">
                           {a.type === "draft"
@@ -1740,13 +1753,13 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                         </span>
                         <span className="flex shrink-0 gap-1.5">
                           <button
-                            className="rounded-md bg-signal-red px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                            className="rounded-full bg-signal-red px-3 py-1 text-xs font-semibold text-white hover:bg-red-700 active:scale-[0.97]"
                             onClick={() => void confirmAgentAction(mi, ai)}
                           >
                             {a.type === "draft" ? t("Send") : t("Confirm")}
                           </button>
                           <button
-                            className="rounded-md border border-brand-border px-2.5 py-1 text-[11px] text-brand-muted hover:bg-subtle"
+                            className="rounded-full border border-brand-border px-3 py-1 text-xs text-brand-muted hover:bg-subtle active:scale-[0.97]"
                             onClick={() => void dismissAgentAction(mi, ai)}
                           >
                             {t("Dismiss")}
@@ -1759,7 +1772,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               ))}
               {agentBusy && (
                 <div className="flex justify-start">
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-subtle/60 px-3 py-2 text-sm text-brand-muted">
+                  <div className="inline-flex items-center gap-1.5 rounded-[18px] rounded-bl-md bg-card px-3.5 py-2 text-sm text-brand-muted shadow-card">
                     <Loader2 size={13} className="animate-spin" /> {t("Thinking…")}
                   </div>
                 </div>
@@ -1769,7 +1782,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
 
             <div className="border-t border-brand-border p-3">
               {noPo ? (
-                <div className="text-center text-[11px] text-brand-muted">{t("Select a PO to chat with HI.")}</div>
+                <div className="text-center text-xs text-brand-muted">{t("Select a PO to chat with HI.")}</div>
               ) : (
                 <div className="flex items-end gap-2">
                   <textarea
@@ -1781,14 +1794,16 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                         sendHi();
                       }
                     }}
-                    rows={2}
+                    rows={1}
+                    aria-label={t("Ask HI…")}
                     placeholder={t("Ask HI…")}
-                    className="flex-1 resize-none rounded-lg border border-brand-border bg-subtle p-2 text-sm outline-none focus:border-signal-red/40 focus:bg-card"
+                    className="max-h-32 min-h-[40px] flex-1 resize-none rounded-[20px] border border-brand-border bg-subtle px-3.5 py-2 text-sm outline-none [field-sizing:content] focus:border-signal-red/40 focus:bg-card"
                   />
                   <button
-                    className="rounded-md bg-signal-red p-2 text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-signal-red text-white hover:bg-red-700 active:scale-[0.97] disabled:opacity-40"
                     disabled={!hiInput.trim() || agentBusy}
                     onClick={() => sendHi()}
+                    aria-label={t("Ask HI")}
                     title={t("Ask HI")}
                   >
                     <Send size={16} />
@@ -1797,32 +1812,32 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               )}
             </div>
           </aside>
-        ) : detailsOpen ? (
-          <aside className="flex w-[330px] shrink-0 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
-            <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
+        ) : (
+          <aside aria-label={t("Details & Actions")} className="flex h-full w-[360px] flex-col">
+            <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-brand-border px-4">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-brand-dark">{t("Details & Actions")}</div>
-                <div className="truncate text-[11px] text-brand-muted">
+                <div className="font-display text-xl font-semibold leading-tight text-brand-dark">
                   {activePo ? `PO ${activePo.po_ref ?? `#${activePo.supplier_po_no}`}` : activeSupplier?.supplier_name || t("No PO selected")}
                 </div>
               </div>
               <button
                 onClick={() => setDetailsOpen(false)}
-                className="rounded-md p-1.5 text-brand-muted hover:bg-subtle"
+                className="grid h-9 w-9 place-items-center rounded-full text-brand-muted hover:bg-subtle active:scale-[0.97]"
+                aria-label={t("Collapse")}
                 title={t("Collapse")}
               >
-                <ChevronRight size={16} />
+                <X size={17} />
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="flex-1 space-y-5 overflow-y-auto p-4">
               {/* Recommended */}
-              <div className="rounded-lg border border-red-100 bg-red-50/60 p-3">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-signal-red">{t("Recommended")}</div>
-                <div className="mt-1 text-sm font-semibold text-brand-dark">
-                  {noPo ? t("Select a PO") : t(recommendedAction(threadSignal, draftCount, contextTasks.filter((tk) => tk.status !== "DONE").length))}
+              <div className="rounded-xl bg-red-50 p-3.5">
+                <div className="text-xs font-semibold text-signal-red">{t("Recommended")}</div>
+                <div className="mt-0.5 text-[15px] font-semibold text-brand-dark">
+                  {noPo ? t("Select a PO") : t(recommendedAction(threadSignal, draftCount, openTaskCount))}
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-brand-muted">
+                <p className="mt-1 text-[13px] leading-snug text-brand-muted">
                   {noPo ? t("Choose a supplier and PO to unlock actions.") : actionDescription(threadSignal, t, lastMessage?.subject)}
                 </p>
               </div>
@@ -1831,19 +1846,13 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               <div>
                 <SectionTitle>{t("Quick actions")}</SectionTitle>
                 <div className="grid grid-cols-2 gap-2">
-                  <QuickAction
-                    icon={<MessagesSquare size={14} />}
-                    label={t("HI Chat")}
-                    onClick={() => setHiOpen(true)}
-                    disabled={noPo}
-                    accent
-                  />
-                  <QuickAction icon={<Sparkles size={14} />} label={t("HI Reply")} onClick={() => void handleAiReply()} disabled={noPo} accent />
-                  <QuickAction icon={<Send size={14} />} label={t("Send Draft")} onClick={() => void handleSendMailNow()} disabled={noPo} />
-                  <QuickAction icon={<AlertTriangle size={14} />} label={t("Escalate")} onClick={() => void handleEscalate()} disabled={noPo} danger />
-                  <QuickAction icon={<UserPlus size={14} />} label={t("Assign")} onClick={seedAssign} disabled={!activeSupplier} />
-                  <QuickAction icon={<Bell size={14} />} label={t("Reminder")} onClick={seedReminder} disabled={!activeSupplier} />
-                  <QuickAction icon={<Mail size={14} />} label={t("PO Mail")} onClick={onPoMail} disabled={noPo} />
+                  <QuickAction icon={<MessagesSquare size={15} />} label={t("HI Chat")} onClick={() => setHiOpen(true)} disabled={noPo} accent />
+                  <QuickAction icon={<Sparkles size={15} />} label={t("HI Reply")} onClick={() => void handleAiReply()} disabled={noPo} accent />
+                  <QuickAction icon={<Send size={15} />} label={t("Send Draft")} onClick={() => void handleSendMailNow()} disabled={noPo} />
+                  <QuickAction icon={<AlertTriangle size={15} />} label={t("Escalate")} onClick={() => void handleEscalate()} disabled={noPo} danger />
+                  <QuickAction icon={<UserPlus size={15} />} label={t("Assign")} onClick={seedAssign} disabled={!activeSupplier} />
+                  <QuickAction icon={<Bell size={15} />} label={t("Reminder")} onClick={seedReminder} disabled={!activeSupplier} />
+                  <QuickAction icon={<Mail size={15} />} label={t("PO Mail")} onClick={onPoMail} disabled={noPo} />
                 </div>
               </div>
 
@@ -1851,7 +1860,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               {activePo && (
                 <div>
                   <SectionTitle>{t("Harmony Intelligent summary")}</SectionTitle>
-                  <div className="space-y-1.5 rounded-lg border border-brand-border bg-subtle/60 p-3 text-xs leading-relaxed text-brand-dark">
+                  <div className="space-y-1.5 rounded-xl bg-subtle p-3.5 text-[13px] leading-relaxed text-brand-dark">
                     <p>
                       {t("Conversation around {material} — {drafts} draft / {sent} sent.", {
                         material: activePo.material_name || t("this PO"),
@@ -1881,19 +1890,20 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                 <div>
                   <button
                     onClick={() => setShowMaterials((v) => !v)}
-                    className="flex w-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand-muted hover:text-brand-dark"
+                    aria-expanded={showMaterials}
+                    className="flex w-full items-center gap-1.5 text-[13px] font-semibold text-brand-muted hover:text-brand-dark"
                   >
-                    <ChevronDown size={13} className={`transition-transform ${showMaterials ? "rotate-180" : ""}`} />
+                    <ChevronDown size={14} className={`transition-transform duration-300 ease-spring ${showMaterials ? "rotate-180" : ""}`} />
                     {t("Materials ({n})", { n: activePo.material_count ?? activePo.materials?.length })}
                     {commitments.length > 0 && (
-                      <span className="ml-auto rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      <span className="ml-auto rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
                         {t(commitments.length === 1 ? "{n} commit" : "{n} commits", { n: commitments.length })}
                       </span>
                     )}
                   </button>
                   {showMaterials && (
-                    <div className="mt-2 overflow-x-auto rounded border border-brand-border">
-                      <table className="min-w-full text-[11px]">
+                    <div className="mt-2 overflow-x-auto rounded-lg border border-brand-border">
+                      <table className="min-w-full text-xs">
                         <thead className="bg-subtle">
                           <tr>
                             {["CRM", "Material", "Ordered", "Inward", "Pending", "Due", "Status", "Commit"].map((h, i) => (
@@ -1911,11 +1921,11 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                               ) ?? m.commitment ?? null;
                             return (
                               <tr key={m.procurement_record_id} className={`border-t border-brand-border ${m.closed ? "opacity-60" : ""}`}>
-                                <td className="whitespace-nowrap px-2 py-1.5 font-mono">{m.crm_no}</td>
+                                <td className="whitespace-nowrap px-2 py-1.5 tabular">{m.crm_no}</td>
                                 <td className="max-w-[120px] truncate px-2 py-1.5" title={m.material_name}>
                                   {m.closed && (
                                     <span
-                                      className="mr-1 rounded bg-subtle px-1 py-0.5 text-[9px] font-semibold text-brand-muted"
+                                      className="mr-1 rounded bg-subtle px-1 py-0.5 text-[10px] font-semibold text-brand-muted"
                                       title={t("Closed / received in the CRM — hidden from the supplier's open lines")}
                                     >
                                       {t("Closed")}
@@ -1929,7 +1939,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                                 <td className="whitespace-nowrap px-2 py-1.5">{m.pending_qty ?? "-"}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">{m.due_date ?? "-"}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">
-                                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SIGNAL_CHIP[(commit?.supplier_status || m.current_status || m.signal) as string] ?? "bg-subtle text-brand-dark"}`}>
+                                  <span className={`rounded-full px-1.5 py-0.5 text-[11px] ${SIGNAL_CHIP[(commit?.supplier_status || m.current_status || m.signal) as string] ?? "bg-subtle text-brand-dark"}`}>
                                     {commit?.supplier_status || m.current_status || m.signal}
                                   </span>
                                 </td>
@@ -1947,11 +1957,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               {/* Open tasks */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <SectionTitle className="mb-0">
-                    {t("Open tasks ({n})", { n: contextTasks.filter((tk) => tk.status !== "DONE").length })}
-                  </SectionTitle>
-                  <button onClick={seedAssign} className="rounded-md p-1 text-signal-red hover:bg-red-50" title={t("New task")}>
-                    <Plus size={15} />
+                  <SectionTitle className="mb-0">{t("Open tasks ({n})", { n: openTaskCount })}</SectionTitle>
+                  <button
+                    onClick={seedAssign}
+                    className="grid h-8 w-8 place-items-center rounded-full text-signal-red hover:bg-red-50 active:scale-[0.97]"
+                    aria-label={t("New task")}
+                    title={t("New task")}
+                  >
+                    <Plus size={16} />
                   </button>
                 </div>
                 {contextTasks.length === 0 ? (
@@ -1964,37 +1977,6 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                   </div>
                 )}
               </div>
-            </div>
-          </aside>
-        ) : (
-          <aside className="flex w-12 shrink-0 flex-col items-center gap-2 rounded-xl border border-brand-border bg-card py-3 shadow-sm">
-            <RailIcon title={t("HI chat")} onClick={() => setHiOpen(true)} disabled={noPo}>
-              <MessagesSquare size={18} />
-            </RailIcon>
-            <RailIcon title={t("Details & actions")} onClick={() => setDetailsOpen(true)}>
-              <Sparkles size={18} />
-            </RailIcon>
-            <RailIcon title={t("HI Reply")} onClick={() => void handleAiReply()} disabled={noPo}>
-              <Sparkles size={18} />
-            </RailIcon>
-            <RailIcon title={t("Send Draft")} onClick={() => void handleSendMailNow()} disabled={noPo}>
-              <Send size={18} />
-            </RailIcon>
-            <RailIcon title={t("Escalate")} onClick={() => void handleEscalate()} disabled={noPo}>
-              <AlertTriangle size={18} />
-            </RailIcon>
-            <RailIcon title={t("Assign")} onClick={seedAssign} disabled={!activeSupplier}>
-              <UserPlus size={18} />
-            </RailIcon>
-            <div className="relative">
-              <RailIcon title={t("Open tasks")} onClick={() => setDetailsOpen(true)}>
-                <CheckCircle2 size={18} />
-              </RailIcon>
-              {contextTasks.filter((tk) => tk.status !== "DONE").length > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 rounded-full bg-signal-red px-1 text-[9px] font-bold text-white">
-                  {contextTasks.filter((tk) => tk.status !== "DONE").length}
-                </span>
-              )}
             </div>
           </aside>
         )}
@@ -2012,12 +1994,12 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       )}
 
       {/* Toasts */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2">
+      <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2" aria-live="polite">
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`rounded-md px-4 py-2 text-sm text-white shadow-lg ${
-              toast.tone === "ok" ? "bg-emerald-600" : "bg-signal-red"
+            className={`hub-toast rounded-full px-4 py-2 text-sm font-medium text-white shadow-float ${
+              toast.tone === "ok" ? "bg-ink" : "bg-signal-red"
             }`}
           >
             {toast.msg}
@@ -2028,54 +2010,156 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   );
 }
 
+function initialsOf(name: string): string {
+  const words = name
+    .replace(/^M\/S\.?\s+/i, "")
+    .replace(/[^A-Za-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  return ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
+}
+
+// Initials avatar with the signal as a small badge (colour + title, never colour alone).
+function Avatar({ name, signal, size = 44 }: { name: string; signal: TaskSignal; size?: number }) {
+  const { t } = useT();
+  return (
+    <span className="relative shrink-0" style={{ width: size, height: size }}>
+      <span
+        className="grid h-full w-full place-items-center rounded-full bg-subtle font-semibold text-brand-dark ring-1 ring-brand-border"
+        style={{ fontSize: Math.round(size * 0.33) }}
+      >
+        {initialsOf(name)}
+      </span>
+      <span
+        role="img"
+        aria-label={SIGNAL_LABEL[signal] ? t(SIGNAL_LABEL[signal]) : signal}
+        title={SIGNAL_LABEL[signal] ? t(SIGNAL_LABEL[signal]) : signal}
+        className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full ring-2 ring-card ${SIGNAL_DOT[signal] ?? "bg-subtle"}`}
+      />
+    </span>
+  );
+}
+
+// Spring-height dropdown (0fr → 1fr). Folded content is inert, so keyboard
+// focus skips it (React 18 has no `inert` prop, hence the ref).
+function Fold({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open) el.removeAttribute("inert");
+    else el.setAttribute("inert", "");
+  }, [open]);
+  return (
+    <div
+      aria-hidden={!open}
+      className="grid transition-[grid-template-rows] duration-500 ease-spring"
+      style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+    >
+      <div ref={ref} className="min-h-0 overflow-hidden">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function HeaderIcon({
+  children,
+  label,
+  onClick,
+  pressed,
+  disabled,
+  accent,
+  badge,
+}: {
+  children: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  accent?: boolean;
+  badge?: number;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      className={`relative grid h-10 w-10 place-items-center rounded-[10px] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-30 ${
+        pressed
+          ? "bg-red-50 text-signal-red"
+          : accent
+            ? "text-signal-red hover:bg-card"
+            : "text-brand-dark hover:bg-card"
+      }`}
+    >
+      {children}
+      {badge ? (
+        <span className="absolute right-1 top-1 min-w-[16px] rounded-full bg-signal-red px-1 text-[10px] font-bold leading-4 text-white">
+          {badge}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // List rows
 // ─────────────────────────────────────────────────────────────────────────────
-function SupplierRow({ s, active, onClick }: { s: CommHubSupplier; active: boolean; onClick: () => void }) {
+const rowBase =
+  "flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors active:scale-[0.99]";
+
+function UnreadPill({ n }: { n: number }) {
+  return (
+    <span className="shrink-0 rounded-full bg-emerald-500 px-1.5 text-[11px] font-bold leading-5 text-white">
+      {n > 99 ? "99+" : n}
+    </span>
+  );
+}
+
+function SupplierRow({ s, active, expanded, onClick }: { s: CommHubSupplier; active: boolean; expanded: boolean; onClick: () => void }) {
   const { t } = useT();
   const sig = (s.highest_signal || "GREEN") as TaskSignal;
-  const unread = (s.unread_inbound ?? 0) > 0;
+  const unread = s.unread_inbound ?? 0;
   return (
     <button
       onClick={onClick}
-      className={`w-full border-b border-brand-border px-4 py-3 text-left transition-colors hover:bg-subtle ${
-        active
-          ? "bg-red-50/50 ring-1 ring-inset ring-red-100"
-          : unread
-          ? "border-l-4 border-l-emerald-500 bg-emerald-50/40"
-          : ""
-      }`}
+      aria-current={active ? "true" : undefined}
+      aria-expanded={expanded}
+      className={`${rowBase} ${expanded ? "" : active ? "bg-subtle" : "hover:bg-subtle/70"}`}
     >
-      <div className="flex items-center gap-2">
-        {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" title={t("Unread supplier replies")} />}
-        <span className={`h-2 w-2 shrink-0 rounded-full ${SIGNAL_DOT[sig] ?? "bg-subtle"}`} title={SIGNAL_LABEL[sig] ? t(SIGNAL_LABEL[sig]) : undefined} />
-        <span className={`flex-1 truncate text-sm text-brand-dark ${unread ? "font-bold" : "font-medium"}`}>
-          {s.supplier_name}
+      <Avatar name={s.supplier_name} signal={sig} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className={`truncate text-[15px] text-brand-dark ${unread ? "font-bold" : "font-semibold"}`}>{s.supplier_name}</span>
+          <span className={`shrink-0 text-xs ${unread ? "font-semibold text-emerald-600" : "text-brand-muted"}`}>
+            {relTime(s.last_activity_at, t)}
+          </span>
         </span>
-        {unread && (
-          <span className="rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {(s.unread_inbound ?? 0) > 99 ? "99+" : s.unread_inbound}
+        <span className="mt-0.5 flex items-center justify-between gap-2">
+          <span className={`truncate text-[13px] ${unread ? "text-brand-dark" : "text-brand-muted"}`}>
+            {s.last_subject ?? t("No subject")}
+          </span>
+          {unread > 0 && <UnreadPill n={unread} />}
+        </span>
+        {(s.draft_mail_count > 0 || s.task_count > 0) && (
+          <span className="mt-1 flex items-center gap-1.5">
+            {s.draft_mail_count > 0 && (
+              <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-signal-red">
+                {t("{n} new", { n: s.draft_mail_count })}
+              </span>
+            )}
+            {s.task_count > 0 && (
+              <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-brand-dark">
+                {t(s.task_count === 1 ? "{n} task" : "{n} tasks", { n: s.task_count })}
+              </span>
+            )}
           </span>
         )}
-        <span className="text-[10px] text-brand-muted">{relTime(s.last_activity_at, t)}</span>
-      </div>
-      <p className={`mt-1 truncate pl-4 text-xs ${unread ? "font-medium text-brand-dark/80" : "text-brand-muted"}`}>
-        {s.last_subject ?? t("No subject")}
-      </p>
-      {(s.draft_mail_count > 0 || s.task_count > 0) && (
-        <div className="mt-1.5 flex items-center gap-1.5 pl-4">
-          {s.draft_mail_count > 0 && (
-            <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-signal-red">
-              {t("{n} new", { n: s.draft_mail_count })}
-            </span>
-          )}
-          {s.task_count > 0 && (
-            <span className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-semibold text-brand-dark">
-              {t(s.task_count === 1 ? "{n} task" : "{n} tasks", { n: s.task_count })}
-            </span>
-          )}
-        </div>
-      )}
+      </span>
     </button>
   );
 }
@@ -2084,72 +2168,65 @@ function PoRow({ p, active, onClick }: { p: CommHubPO; active: boolean; onClick:
   const { t } = useT();
   const sig = (p.signal || "GREEN") as TaskSignal;
   const materialCount = p.material_count ?? p.materials?.length ?? 0;
-  const unread = (p.unread_inbound ?? 0) > 0;
+  const unread = p.unread_inbound ?? 0;
   return (
     <button
       onClick={onClick}
-      className={`w-full border-b border-brand-border px-4 py-3 text-left transition hover:bg-subtle ${
-        active
-          ? "bg-amber-50/60 ring-1 ring-inset ring-amber-100"
-          : unread
-          ? "border-l-4 border-l-emerald-500 bg-emerald-50/40"
-          : ""
+      aria-current={active ? "true" : undefined}
+      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left active:scale-[0.99] ${
+        active ? "bg-card shadow-card ring-1 ring-brand-border" : "hover:bg-card"
       }`}
     >
-      <div className="flex items-center gap-2">
-        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SIGNAL_DOT[sig] ?? "bg-subtle"}`} />
-        <span className={`truncate text-sm text-brand-dark ${unread ? "font-bold" : "font-medium"}`}>{p.po_ref ?? `#${p.supplier_po_no}`}</span>
-        {(p.unread_inbound ?? 0) > 0 && (
-          <span className="rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {(p.unread_inbound ?? 0) > 99 ? "99+" : p.unread_inbound}
+      <span
+        role="img"
+        aria-label={SIGNAL_LABEL[sig] ? t(SIGNAL_LABEL[sig]) : sig}
+        title={SIGNAL_LABEL[sig] ? t(SIGNAL_LABEL[sig]) : sig}
+        className={`h-2.5 w-2.5 shrink-0 rounded-full ${SIGNAL_DOT[sig] ?? "bg-subtle"}`}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className={`truncate text-sm text-brand-dark ${unread ? "font-bold" : "font-semibold"}`}>
+            {p.po_ref ?? `#${p.supplier_po_no}`}
           </span>
-        )}
-        <span className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${SIGNAL_CHIP[sig] ?? ""}`}>
-          {SIGNAL_LABEL[sig] ? t(SIGNAL_LABEL[sig]) : sig}
+          <span className="shrink-0 text-xs text-brand-muted">{relTime(p.last_activity_at, t)}</span>
         </span>
-      </div>
-      <div className="mt-1.5 flex items-center gap-2 pl-4 text-[11px] text-brand-muted">
-        <Package size={12} className="text-brand-muted" />
-        <span>{t(materialCount === 1 ? "{n} mat" : "{n} mats", { n: materialCount })}</span>
-        <span>· {t(p.mail_count === 1 ? "{n} mail" : "{n} mails", { n: p.mail_count })}</span>
-        {p.task_count > 0 && <span>· {t(p.task_count === 1 ? "{n} task" : "{n} tasks", { n: p.task_count })}</span>}
-        <span className="ml-auto text-brand-muted">{relTime(p.last_activity_at, t)}</span>
-      </div>
+        <span className="flex items-center gap-2 text-xs text-brand-muted">
+          <span className="truncate">
+            {t(materialCount === 1 ? "{n} mat" : "{n} mats", { n: materialCount })},{" "}
+            {t(p.mail_count === 1 ? "{n} mail" : "{n} mails", { n: p.mail_count })}
+            {p.task_count > 0 && <>, {t(p.task_count === 1 ? "{n} task" : "{n} tasks", { n: p.task_count })}</>}
+          </span>
+          {unread > 0 && <span className="ml-auto"><UnreadPill n={unread} /></span>}
+        </span>
+      </span>
     </button>
   );
 }
 
 function OtherMailRow({ t: th, active, onClick }: { t: OtherMailThread; active: boolean; onClick: () => void }) {
   const { t } = useT();
-  const unread = (th.unread_inbound ?? 0) > 0;
+  const unread = th.unread_inbound ?? 0;
   return (
     <button
       onClick={onClick}
-      className={`w-full border-b border-brand-border px-4 py-2.5 text-left transition hover:bg-subtle ${
-        active
-          ? "bg-amber-50/60 ring-1 ring-inset ring-amber-100"
-          : unread
-          ? "border-l-4 border-l-emerald-500 bg-emerald-50/40"
-          : ""
+      aria-current={active ? "true" : undefined}
+      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left active:scale-[0.99] ${
+        active ? "bg-card shadow-card ring-1 ring-brand-border" : "hover:bg-card"
       }`}
     >
-      <div className="flex items-center gap-2">
-        <Mail size={13} className="shrink-0 text-brand-muted" />
-        <span className={`truncate text-[13px] text-brand-dark ${unread ? "font-bold" : "font-medium"}`}>
-          {th.subject || t("(no subject)")}
-        </span>
-        {unread && (
-          <span className="ml-auto rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {(th.unread_inbound ?? 0) > 99 ? "99+" : th.unread_inbound}
+      <Mail size={14} className="shrink-0 text-brand-muted" />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className={`truncate text-sm text-brand-dark ${unread ? "font-bold" : "font-semibold"}`}>
+            {th.subject || t("(no subject)")}
           </span>
-        )}
-      </div>
-      <div className="mt-1 flex items-center gap-2 pl-5 text-[11px] text-brand-muted">
-        <span>
-          {t(th.message_count === 1 ? "{n} mail" : "{n} mails", { n: th.message_count })}
+          <span className="shrink-0 text-xs text-brand-muted">{relTime(th.last_activity_at, t)}</span>
         </span>
-        <span className="ml-auto text-brand-muted">{relTime(th.last_activity_at, t)}</span>
-      </div>
+        <span className="flex items-center justify-between gap-2 text-xs text-brand-muted">
+          <span>{t(th.message_count === 1 ? "{n} mail" : "{n} mails", { n: th.message_count })}</span>
+          {unread > 0 && <UnreadPill n={unread} />}
+        </span>
+      </span>
     </button>
   );
 }
@@ -2158,11 +2235,7 @@ function OtherMailRow({ t: th, active, onClick }: { t: OtherMailThread; active: 
 // Shared bits
 // ─────────────────────────────────────────────────────────────────────────────
 function SectionTitle({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`mb-2 text-[11px] font-semibold uppercase tracking-wide text-brand-muted ${className}`}>
-      {children}
-    </div>
-  );
+  return <div className={`mb-2 text-[13px] font-semibold text-brand-muted ${className}`}>{children}</div>;
 }
 
 function QuickAction({
@@ -2185,40 +2258,16 @@ function QuickAction({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-semibold disabled:pointer-events-none disabled:opacity-40 ${
+      className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 ${
         danger
-          ? "border-red-200 bg-red-50 text-signal-red hover:bg-red-100"
+          ? "bg-ink text-white hover:opacity-90"
           : accent
-            ? "border-signal-red/30 bg-red-50 text-signal-red hover:bg-red-100"
-            : "border-brand-border bg-card text-brand-dark hover:bg-subtle"
+            ? "bg-red-50 text-signal-red hover:bg-red-100"
+            : "border border-brand-border bg-card text-brand-dark hover:bg-subtle"
       }`}
     >
       {icon}
       {label}
-    </button>
-  );
-}
-
-function RailIcon({
-  children,
-  onClick,
-  title,
-  disabled,
-}: {
-  children: React.ReactNode;
-  onClick: () => void;
-  title: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      aria-label={title}
-      className="rounded-md p-2 text-brand-muted hover:bg-subtle hover:text-brand-dark disabled:pointer-events-none disabled:opacity-30"
-    >
-      {children}
     </button>
   );
 }
@@ -2234,25 +2283,27 @@ function SearchBox({
 }) {
   const { t } = useT();
   return (
-    <div className="relative">
-      <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-brand-muted" />
+    <label className="relative block">
+      <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="input h-8 pl-8 pr-7 text-xs"
+        aria-label={placeholder}
+        className="h-10 w-full rounded-[10px] bg-subtle pl-9 pr-8 text-[15px] text-brand-dark outline-none placeholder:text-brand-muted focus:ring-2 focus:ring-signal-red/20"
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange("")}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-brand-muted hover:text-brand-dark"
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-brand-muted hover:text-brand-dark"
+          aria-label={t("Clear")}
           title={t("Clear")}
         >
-          <X size={12} />
+          <X size={14} />
         </button>
       )}
-    </div>
+    </label>
   );
 }
 
@@ -2297,6 +2348,7 @@ function MailBubble({
 }) {
   const { t } = useT();
   const isIncoming = mail.direction === "INCOMING";
+  const isDraft = !isIncoming && mail.sent_status === "DRAFT";
   const tableRows = mail.table_rows ?? [];
   const bodyText = stripTableText(mail.body);
   // Older plain-text mails with a pipe table the backend did not structure:
@@ -2308,10 +2360,12 @@ function MailBubble({
   return (
     <div className={`flex flex-col ${isIncoming ? "items-start" : "items-end"}`}>
       <div
-        className={`group relative max-w-[82%] rounded-2xl border p-4 shadow-sm ${
+        className={`group relative max-w-[78%] rounded-[18px] px-4 py-3 ${
           isIncoming
-            ? "border-brand-border bg-card"
-            : "border-amber-100 bg-amber-50 dark:border-amber-500/20 dark:bg-amber-500/10"
+            ? "rounded-bl-md bg-card shadow-card"
+            : isDraft
+              ? "rounded-br-md border-[1.5px] border-dashed border-brand-muted/50 bg-card/70"
+              : "bubble-me rounded-br-md"
         }`}
       >
         <div className="mb-1 flex items-center justify-between gap-3">

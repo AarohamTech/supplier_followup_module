@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import api from "@/lib/api";
 import type { MailDraft, MailDraftPo } from "@/lib/types";
-import { X, Loader2, Sparkles, Mail, Copy, Check, Send, ExternalLink } from "lucide-react";
+import { X, Loader2, Sparkles, Mail, Copy, Check, Send, ExternalLink } from "@/components/icons";
 
 type AnyDraft =
   | ({ kind: "single" } & MailDraft)

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useState } from "react";
-import { Inbox, Search } from "lucide-react";
+import { Inbox, Search } from "@/components/icons";
 import type { CustomerMail } from "@/lib/types";
 import { useT } from "@/lib/i18n";
 import { MailCard } from "./MailCard";

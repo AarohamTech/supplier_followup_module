@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Wand2, Loader2, RotateCcw, Save } from "lucide-react";
+import { Wand2, Loader2, RotateCcw, Save } from "@/components/icons";
 
 import { LogoLoader } from "@/components/brand/Logo";
 import { api } from "@/lib/api";

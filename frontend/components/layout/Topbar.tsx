@@ -1,13 +1,15 @@
 "use client";
 
-import { LogOut, Menu } from "lucide-react";
+import { LogOut, Menu } from "@/components/icons";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { Logo, ZanvarMark } from "@/components/brand/Logo";
 import { isEmployeeAccount, useAuth } from "@/lib/auth";
 import CompanySwitcher from "@/components/layout/CompanySwitcher";
 import NotificationBell from "@/components/NotificationBell";
 import ThemeToggle from "@/components/layout/ThemeToggle";
+import { currentNav } from "@/components/layout/Sidebar";
 
 const ROLE_LABEL: Record<string, string> = {
   admin: "Administrator",
@@ -22,9 +24,10 @@ export default function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
   const initial = name.charAt(0).toUpperCase();
   const isStaff = !!user && user.supplier_id == null && !isEmployeeAccount(user);
   const brandName = company?.brand_name || "H-Connect";
+  const nav = currentNav(usePathname());
 
   return (
-    <header className="sticky top-0 z-30 border-b border-brand-border bg-card">
+    <header className="app-topbar sticky top-0 z-30">
       <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-2 px-4 sm:gap-4 sm:px-6 lg:px-8">
         <button
           type="button"
@@ -34,7 +37,8 @@ export default function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
         >
           <Menu size={18} />
         </button>
-        <Link href="/" className="flex min-w-0 items-center gap-2 sm:gap-3" aria-label="Home">
+        {/* Phones: the rail is hidden, so the brand stays here. */}
+        <Link href="/" className="flex min-w-0 items-center gap-2 sm:gap-3 md:hidden" aria-label="Home">
           <ZanvarMark size={32} />
           <span className="shrink-0 text-signal-red">
             <Logo size={30} />
@@ -43,11 +47,16 @@ export default function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
             <span className="truncate text-sm font-semibold leading-tight text-brand-dark sm:text-[15px]">
               {brandName}
             </span>
-            <span className="hidden text-xs text-brand-muted leading-tight sm:block">
-              Industrial procurement control tower
-            </span>
           </div>
         </Link>
+        {/* Desktop: the brand is in the rail; show where you are. */}
+        {nav && (
+          <div className="hidden min-w-0 items-center gap-1.5 text-sm md:flex">
+            <span className="text-brand-muted">{nav.group}</span>
+            <span aria-hidden className="text-brand-border">/</span>
+            <span className="truncate font-medium text-brand-dark">{nav.label}</span>
+          </div>
+        )}
         <div className="flex-1" />
         {isStaff && <CompanySwitcher />}
         <ThemeToggle />
@@ -56,7 +65,7 @@ export default function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
         <div className="flex items-center gap-1 sm:gap-2.5">
           <div className="hidden text-right sm:block">
             <div className="text-sm font-medium">{name}</div>
-            <div className="text-[10px] uppercase text-brand-muted tracking-wider">
+            <div className="text-xs text-brand-muted">
               {ROLE_LABEL[user?.role ?? ""] ?? user?.role}
             </div>
           </div>

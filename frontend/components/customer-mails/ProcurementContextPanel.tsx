@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles } from "@/components/icons";
 import { useRenderCount } from "./hooks";
 import { RISK_TONE, formatDate } from "./shared";
 

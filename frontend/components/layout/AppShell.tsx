@@ -3,16 +3,22 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
+import dynamic from "next/dynamic";
+
 import { isEmployeeAccount, useAuth } from "@/lib/auth";
-import Sidebar from "@/components/layout/Sidebar";
-import Topbar from "@/components/layout/Topbar";
-import StoreBootstrap from "@/components/StoreBootstrap";
-import MailDraftModal from "@/components/MailDraftModal";
-import SendToaster from "@/components/SendToaster";
-import SupplierShell from "@/components/portal/SupplierShell";
-import EmployeeShell from "@/components/eportal/EmployeeShell";
-import PortalChangePassword from "@/components/portal/PortalChangePassword";
 import { LogoLoader } from "@/components/brand/Logo";
+
+// Each surface's chrome is its own chunk, so a supplier never downloads the
+// staff app (and vice versa). The loaders are named so the right one can be
+// started from the URL while the session check is still running.
+const loadStaff = () => import("@/components/layout/StaffShell");
+const loadSupplier = () => import("@/components/portal/SupplierShell");
+const loadEmployee = () => import("@/components/eportal/EmployeeShell");
+const shellLoading = () => <FullScreen>Loading...</FullScreen>;
+const StaffShell = dynamic(loadStaff, { loading: shellLoading });
+const SupplierShell = dynamic(loadSupplier, { loading: shellLoading });
+const EmployeeShell = dynamic(loadEmployee, { loading: shellLoading });
+const PortalChangePassword = dynamic(() => import("@/components/portal/PortalChangePassword"), { loading: shellLoading });
 
 const PUBLIC_PATHS = ["/login"];
 // Pages anyone may open, signed in or not, without the app chrome or any
@@ -69,6 +75,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     setSidebarOpen(false);
   }, [pathname]);
 
+  // Warm the shell this URL will need, in parallel with the session check.
+  useEffect(() => {
+    if (isOpen || isPublic) return;
+    void (inPortal ? loadSupplier() : inEportal ? loadEmployee() : loadStaff());
+    // Only the first URL matters; later navigation reuses the loaded chunk.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Open pages render bare and never wait on (or react to) the session.
   if (isOpen) return <>{children}</>;
 
@@ -109,23 +123,5 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // ── Internal staff app ───────────────────────────────────────────────────────
   if (inPortal || inEportal) return <FullScreen>Redirecting...</FullScreen>;
 
-  return (
-    <>
-      <StoreBootstrap />
-      <div className="flex min-h-screen flex-col bg-brand-surface">
-        <Topbar onMenuClick={() => setSidebarOpen(true)} />
-        <div className="flex-1 flex min-h-0">
-          <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-          <main
-            key={pathname}
-            className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8"
-          >
-            {children}
-          </main>
-        </div>
-      </div>
-      <MailDraftModal />
-      <SendToaster />
-    </>
-  );
+  return <StaffShell>{children}</StaffShell>;
 }

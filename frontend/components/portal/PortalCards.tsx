@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, Layers, ShieldAlert, Truck, Warehouse } from "lucide-react";
+import { CheckCircle2, Clock, Layers, ShieldAlert, Truck, Warehouse } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import type { AsnSummary } from "@/lib/types";
 

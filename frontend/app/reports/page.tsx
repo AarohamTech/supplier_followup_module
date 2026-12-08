@@ -1,7 +1,7 @@
 "use client";
 import { useStore } from "@/lib/store";
 import PageHeader from "@/components/layout/PageHeader";
-import { BarChart3 } from "lucide-react";
+import { BarChart3 } from "@/components/icons";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, Legend } from "recharts";
 
 export default function Page() {

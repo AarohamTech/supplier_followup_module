@@ -23,7 +23,7 @@ import {
   Settings2,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { AttachButton, AttachmentDropArea } from "@/components/attachments/Attachments";
 import { getToken } from "@/lib/auth-token";
@@ -179,8 +179,9 @@ export function QuickFilterChips({
             key={f.key}
             type="button"
             onClick={() => onChange(f.key)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
-              active ? "bg-ink text-white" : "bg-subtle text-brand-muted hover:text-brand-dark"
+            aria-pressed={active}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold active:scale-[0.97] ${
+              active ? "bg-ink text-white" : "bg-subtle text-brand-dark hover:bg-brand-border/60"
             }`}
           >
             {t(f.label)}

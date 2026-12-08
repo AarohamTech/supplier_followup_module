@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FileDown, Loader2 } from "lucide-react";
+import { FileDown, Loader2 } from "@/components/icons";
 
 import { getToken } from "@/lib/auth-token";
 import { useT } from "@/lib/i18n";

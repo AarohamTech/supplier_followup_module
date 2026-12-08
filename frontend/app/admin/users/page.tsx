@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, RotateCcw, Trash2, ShieldCheck } from "lucide-react";
+import { Loader2, Plus, RotateCcw, Trash2, ShieldCheck } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

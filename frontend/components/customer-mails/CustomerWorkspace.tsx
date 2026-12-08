@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { X, Sparkles, FileText, Loader2, Inbox } from "lucide-react";
+import { X, Sparkles, FileText, Loader2, Inbox } from "@/components/icons";
 import { api } from "@/lib/api";
 import type {
   CommunicationTask,

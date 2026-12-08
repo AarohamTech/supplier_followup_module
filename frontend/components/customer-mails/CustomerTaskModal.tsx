@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2, UserPlus, X } from "lucide-react";
+import { Loader2, UserPlus, X } from "@/components/icons";
 import type {
   CommunicationTaskCreate,
   CustomerMail,

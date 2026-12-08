@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Ban, ClipboardList, Columns3, FileDown, Loader2 } from "lucide-react";
+import { Ban, ClipboardList, Columns3, FileDown, Loader2 } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { getToken } from "@/lib/auth-token";

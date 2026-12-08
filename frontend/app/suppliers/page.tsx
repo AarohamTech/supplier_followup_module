@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Users } from "lucide-react";
+import { Users } from "@/components/icons";
 
 import { useStore } from "@/lib/store";
 import { signalClass } from "@/lib/format";

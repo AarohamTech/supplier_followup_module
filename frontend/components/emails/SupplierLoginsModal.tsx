@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { KeyRound, Power, RefreshCw, X } from "lucide-react";
+import { KeyRound, Power, RefreshCw, X } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";

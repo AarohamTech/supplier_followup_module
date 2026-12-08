@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CalendarCheck, ListChecks, MessageSquare, Save, Truck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarCheck, Clock, History, ListChecks, Lock, MessageSquare, Save, Truck } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtDate, fmtNum } from "@/lib/format";
 import { useErrorText, useT } from "@/lib/i18n";
 import { SUPPLIER_ESCALATED_LABEL, supplierSignalChip } from "@/lib/messageLabels";
-import type { Asn, PortalPo, PortalPoMaterial, PortalTask } from "@/lib/types";
+import type { Asn, PortalCommitmentHistory, PortalPo, PortalPoMaterial, PortalTask } from "@/lib/types";
 import AsnTable from "@/components/portal/AsnTable";
 import AsnDrawer from "@/components/portal/AsnDrawer";
 import PoPdfButton from "@/components/po/PoPdfButton";
@@ -42,6 +42,55 @@ function isoDay(s?: string | null): string {
   return s ? s.slice(0, 10) : "";
 }
 
+const HISTORY_STATUS: Record<string, { label: string; cls: string }> = {
+  PENDING: { label: "Waiting for approval", cls: "bg-amber-50 text-amber-700" },
+  APPROVED: { label: "Approved", cls: "bg-emerald-50 text-emerald-700" },
+  REJECTED: { label: "Rejected", cls: "bg-red-50 text-signal-red" },
+  NOT_APPLIED: { label: "Not applied", cls: "bg-subtle text-brand-muted" },
+};
+
+// One material's commitment iterations, oldest first.
+function CommitmentTimeline({ items, lang, t }: { items: PortalCommitmentHistory[]; lang: Parameters<typeof fmtDate>[1]; t: (s: string, v?: Record<string, string | number>) => string }) {
+  return (
+    <ol className="relative ml-2 border-l border-brand-border">
+      {items.map((h) => {
+        const st = HISTORY_STATUS[h.status] ?? { label: h.status, cls: "bg-subtle text-brand-muted" };
+        const moved = h.moved_days;
+        return (
+          <li key={`${h.iteration}-${h.source}-${h.requested_at}`} className="relative pb-4 pl-5 last:pb-0">
+            <span
+              aria-hidden="true"
+              className={`absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-card ${
+                h.status === "APPROVED" ? "bg-signal-green" : h.status === "REJECTED" ? "bg-signal-red" : h.status === "PENDING" ? "bg-signal-yellow" : "bg-brand-muted/50"
+              }`}
+            />
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <span className="font-semibold text-brand-dark">
+                {h.kind === "CHANGE" ? t("Change {n}", { n: h.iteration }) : t("First date")}
+              </span>
+              <span className="text-brand-dark">{fmtDate(h.proposed_date, lang)}</span>
+              {moved != null && moved !== 0 && (
+                <span className={`text-xs font-semibold ${moved > 0 ? "text-signal-red" : "text-signal-green"}`}>
+                  {moved > 0 ? "+" : "−"}{Math.abs(moved)} {t(Math.abs(moved) === 1 ? "day" : "days")}
+                </span>
+              )}
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>{t(st.label)}</span>
+              {h.source === "EMAIL" && <span className="text-xs text-brand-muted">{t("From email")}</span>}
+            </div>
+            <div className="mt-0.5 text-xs text-brand-muted">
+              {t("Sent {date}", { date: fmtDate(h.requested_at, lang) })}
+              {h.previous_date ? `, ${t("was {date}", { date: fmtDate(h.previous_date, lang) })}` : ""}
+              {h.decided_by ? `. ${t("Decided by {name}, {date}", { name: h.decided_by, date: fmtDate(h.decided_at, lang) })}` : ""}
+            </div>
+            {h.supplier_remark && <div className="mt-1 text-xs text-brand-dark">{t("Your note")}: {h.supplier_remark}</div>}
+            {h.decision_reason && <div className="mt-0.5 text-xs text-brand-dark">{t("Buyer")}: “{h.decision_reason}”</div>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export default function PoDetailPage() {
   const router = useRouter();
   const { t, lang } = useT();
@@ -65,6 +114,8 @@ export default function PoDetailPage() {
   const [escalateReason, setEscalateReason] = useState("");
   const [escalating, setEscalating] = useState(false);
   const [escalated, setEscalated] = useState(false);
+  const [changing, setChanging] = useState<Record<number, boolean>>({});
+  const [historyOpen, setHistoryOpen] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,16 +154,22 @@ export default function PoDetailPage() {
     const d: Record<number, Draft> = {};
     for (const m of materials) {
       d[m.procurement_record_id] = {
-        date: isoDay(m.commitment_date),
+        date: isoDay(m.pending_date || m.commitment_date),
         status: m.commitment_status || "CONFIRMED",
-        remark: m.commitment_remark || "",
+        remark: m.frozen ? "" : m.commitment_remark || "",
       };
     }
     setDrafts(d);
+    setChanging({});
   }, [materials]);
 
   const poAsns = useMemo(() => asns, [asns]);
   const committedCount = materials.filter((m) => m.commitment_date).length;
+  const pendingCount = materials.filter((m) => m.approval_state === "PENDING").length;
+  // A line is editable unless a date is waiting for approval, or it is frozen
+  // (approved) and the supplier has not opened "Request change".
+  const editable = (m: PortalPoMaterial) => m.approval_state !== "PENDING" && (!m.frozen || !!changing[m.procurement_record_id]);
+  const anyEditable = materials.some(editable);
 
   const setDraft = (id: number, patch: Partial<Draft>) =>
     setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -140,7 +197,15 @@ export default function PoDetailPage() {
     setError(null);
     setSavedMsg(null);
     try {
-      const items = materials.map((m) => {
+      const missingReason = materials.find(
+        (m) => m.frozen && changing[m.procurement_record_id] && !drafts[m.procurement_record_id]?.remark?.trim(),
+      );
+      if (missingReason) {
+        setError(t("Give a reason for changing the approved date of {m}.", { m: missingReason.material_name }));
+        setSaving(false);
+        return;
+      }
+      const items = materials.filter(editable).map((m) => {
         const d = drafts[m.procurement_record_id];
         return {
           procurement_record_id: m.procurement_record_id,
@@ -151,7 +216,7 @@ export default function PoDetailPage() {
       });
       const updated = await api.submitPortalCommitments(poNo, items);
       setMaterials(updated);
-      setSavedMsg(t("Commitment dates saved — your buyer has been notified."));
+      setSavedMsg(t("Sent for approval. Your buyer will confirm the dates; approved dates are then fixed."));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -288,9 +353,26 @@ export default function PoDetailPage() {
               )}
               {materials.map((m) => {
                 const d = drafts[m.procurement_record_id] || { date: "", status: "CONFIRMED", remark: "" };
+                const id = m.procurement_record_id;
+                const canEdit = editable(m);
+                const isChanging = m.frozen && !!changing[id];
+                const hist = m.history ?? [];
                 return (
-                  <tr key={m.procurement_record_id} className="border-t border-brand-border align-middle hover:bg-subtle/60">
-                    <td className="min-w-[260px] px-3 py-3 font-medium text-brand-dark">{m.material_name}</td>
+                  <Fragment key={id}>
+                  <tr className="border-t border-brand-border align-middle hover:bg-subtle/60">
+                    <td className="min-w-[260px] px-3 py-3 font-medium text-brand-dark">
+                      {m.material_name}
+                      {hist.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setHistoryOpen((h) => (h === id ? null : id))}
+                          aria-expanded={historyOpen === id}
+                          className="mt-1 flex items-center gap-1 text-xs font-medium text-brand-muted hover:text-brand-dark"
+                        >
+                          <History size={12} /> {t("Date history ({n})", { n: hist.length })}
+                        </button>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 text-xs text-brand-muted">{m.crm_no}</td>
                     {/* Same ordered / inward / pending definitions as the buyer's views. */}
                     <td className="px-3 py-3 tabular-nums">{fmtNum(m.ordered_qty ?? m.qty)}</td>
@@ -299,18 +381,75 @@ export default function PoDetailPage() {
                     <td className="px-3 py-3 text-xs text-brand-muted">{m.uom || "—"}</td>
                     <td className="whitespace-nowrap px-3 py-3 text-xs">{fmtDate(m.po_date, lang)}</td>
                     <td className="whitespace-nowrap px-3 py-3 text-xs">{fmtDate(m.shipment_date, lang)}</td>
-                    <td className="px-3 py-3">
-                      <input type="date" className="input min-w-[9.5rem] py-1.5" value={d.date} onChange={(e) => setDraft(m.procurement_record_id, { date: e.target.value })} />
+                    <td className="min-w-[11rem] px-3 py-3">
+                      {m.approval_state === "PENDING" ? (
+                        <div>
+                          <div className="flex items-center gap-1.5 font-semibold text-brand-dark">
+                            <Clock size={13} className="text-amber-600" /> {fmtDate(m.pending_date, lang)}
+                          </div>
+                          <div className="text-xs text-amber-700">{t("Waiting for approval")}</div>
+                          {m.frozen && m.commitment_date && (
+                            <div className="text-xs text-brand-muted">{t("Approved: {date}", { date: fmtDate(m.commitment_date, lang) })}</div>
+                          )}
+                        </div>
+                      ) : m.frozen && !isChanging ? (
+                        <div>
+                          <div className="flex items-center gap-1.5 font-semibold text-brand-dark">
+                            <Lock size={13} className="text-signal-green" /> {fmtDate(m.commitment_date, lang)}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setChanging((c) => ({ ...c, [id]: true }))}
+                            className="text-xs font-semibold text-signal-red hover:underline"
+                          >
+                            {t("Request change")}
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <input type="date" className="input min-w-[9.5rem] py-1.5" value={d.date} onChange={(e) => setDraft(id, { date: e.target.value })} />
+                          {isChanging && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setChanging((c) => ({ ...c, [id]: false }));
+                                setDraft(id, { date: isoDay(m.commitment_date), remark: "" });
+                              }}
+                              className="mt-1 block text-xs font-medium text-brand-muted hover:text-brand-dark"
+                            >
+                              {t("Keep approved date")}
+                            </button>
+                          )}
+                          {m.approval_state === "REJECTED" && m.last_rejection_reason && (
+                            <div className="mt-1 max-w-[14rem] text-xs text-signal-red">{t("Rejected")}: {m.last_rejection_reason}</div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3">
-                      <select className="input min-w-[8.5rem] py-1.5" value={d.status} onChange={(e) => setDraft(m.procurement_record_id, { status: e.target.value })}>
+                      <select disabled={!canEdit} className="input min-w-[8.5rem] py-1.5 disabled:opacity-60" value={d.status} onChange={(e) => setDraft(id, { status: e.target.value })}>
                         {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{t(s.replace(/_/g, " "))}</option>)}
                       </select>
                     </td>
                     <td className="px-3 py-3">
-                      <input type="text" className="input min-w-[11rem] py-1.5" placeholder={t("Optional note")} value={d.remark} onChange={(e) => setDraft(m.procurement_record_id, { remark: e.target.value })} />
+                      <input
+                        type="text"
+                        disabled={!canEdit}
+                        className={`input min-w-[11rem] py-1.5 disabled:opacity-60 ${isChanging && !d.remark.trim() ? "border-signal-red/60" : ""}`}
+                        placeholder={isChanging ? t("Reason for change (required)") : t("Optional note")}
+                        value={d.remark}
+                        onChange={(e) => setDraft(id, { remark: e.target.value })}
+                      />
                     </td>
                   </tr>
+                  {historyOpen === id && hist.length > 0 && (
+                    <tr className="bg-subtle/50">
+                      <td colSpan={11} className="px-5 py-4">
+                        <CommitmentTimeline items={hist} lang={lang} t={t} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -319,10 +458,11 @@ export default function PoDetailPage() {
 
         <div className="flex flex-col gap-3 border-t border-brand-border bg-subtle/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-3xl text-xs leading-relaxed text-brand-muted">
-            {t("Add a dispatch date to stop automated follow-ups for that material and notify your buyer.")}
+            {t("Dates you send go to your buyer for approval. Once approved, a date is fixed; use Request change to propose a new one.")}
+            {pendingCount > 0 && ` ${t("{n} waiting for approval.", { n: pendingCount })}`}
           </p>
-          <button className="btn-primary shrink-0" disabled={saving || loading || materials.length === 0} onClick={save}>
-            <Save size={15} /> {saving ? t("Saving…") : t("Save commitments")}
+          <button className="btn-primary shrink-0" disabled={saving || loading || !anyEditable} onClick={save}>
+            <Save size={15} /> {saving ? t("Sending…") : t("Send for approval")}
           </button>
         </div>
       </section>

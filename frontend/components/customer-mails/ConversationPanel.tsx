@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { Calendar, Clock, PanelRightOpen } from "lucide-react";
+import { Calendar, Clock, PanelRightOpen } from "@/components/icons";
 import type { CustomerMail } from "@/lib/types";
 import { useT } from "@/lib/i18n";
 import { ReplyComposer } from "./ReplyComposer";

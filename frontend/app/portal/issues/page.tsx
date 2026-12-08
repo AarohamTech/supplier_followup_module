@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Send } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useErrorText, useT } from "@/lib/i18n";
@@ -54,7 +54,7 @@ export default function PortalIssuesPage() {
             {t("Tell your buyer team about a problem — quality, documents, payment, anything. They are notified immediately.")}
           </p>
         </div>
-        <span className="grid h-9 w-9 place-items-center rounded-lg bg-red-50 text-signal-red"><AlertCircle size={17} /></span>
+        <span className="icon-tile bg-red-50 text-signal-red"><AlertCircle size={17} /></span>
       </div>
 
       {done !== null && (

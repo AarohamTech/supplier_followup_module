@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, KeyRound, Loader2, Pencil, Power, ShieldCheck, Trash2, Upload, UserPlus, X } from "lucide-react";
+import { Download, KeyRound, Loader2, Pencil, Power, ShieldCheck, Trash2, Upload, UserPlus, X } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

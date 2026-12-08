@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { FileSpreadsheet, ListChecks, ListFilter, MessagesSquare } from "lucide-react";
+import { FileSpreadsheet, ListChecks, ListFilter, MessagesSquare } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

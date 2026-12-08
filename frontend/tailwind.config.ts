@@ -86,13 +86,24 @@ export default {
         subtle: v("--subtle"),   // subtle/hover background (replaces bg-gray-50/100)
         ink: v("--ink"),         // always-dark background (former bg-brand-dark uses)
       },
+      fontFamily: {
+        sans: ["var(--font-sans)", "Barlow", "system-ui", "sans-serif"],
+        display: ["var(--font-display)", "var(--font-sans)", "system-ui", "sans-serif"],
+      },
+      // Slightly softer corners than Tailwind's defaults (md 6→8px, lg 8→10px).
+      borderRadius: {
+        md: "0.5rem",
+        lg: "0.625rem",
+      },
       transitionTimingFunction: {
         out: "cubic-bezier(0.23, 1, 0.32, 1)",
         "in-out": "cubic-bezier(0.77, 0, 0.175, 1)",
         drawer: "cubic-bezier(0.32, 0.72, 0, 1)",
+        spring: "var(--spring)",
       },
       boxShadow: {
-        card: "0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06)",
+        card: "0 1px 2px rgba(16,24,40,.04)",
+        float: "0 12px 32px -8px rgba(16,24,40,.18), 0 2px 6px rgba(16,24,40,.06)",
       },
     },
   },

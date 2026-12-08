@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { History, Loader2, X } from "lucide-react";
+import { History, Loader2, X } from "@/components/icons";
 
 import api from "@/lib/api";
 import type { SupplierEmailAudit } from "@/lib/types";

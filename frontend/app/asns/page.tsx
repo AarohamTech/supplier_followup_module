@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Truck } from "lucide-react";
+import { Truck } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";

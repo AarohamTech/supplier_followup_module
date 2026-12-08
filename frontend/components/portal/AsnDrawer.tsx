@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw, Send, X } from "lucide-react";
+import { AlertTriangle, RefreshCw, Send, X } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { ADVANCE_STAGES, stageMeta } from "@/lib/asn";

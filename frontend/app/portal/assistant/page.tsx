@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Loader2, SendHorizonal, Sparkles, User, Wrench } from "lucide-react";
+import { Bot, Loader2, SendHorizonal, Sparkles, User, Wrench } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

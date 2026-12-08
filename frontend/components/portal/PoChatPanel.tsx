@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, MessageSquare, Send } from "lucide-react";
+import { ArrowLeft, MessageSquare, Send } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";

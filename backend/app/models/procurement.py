@@ -111,6 +111,16 @@ class ProcurementRecord(Base):
     # Requester's reason, forwarded to the ERP cancel API.
     cancel_remark: Mapped[str | None] = mapped_column(String(500))
 
+    # Release gate: an employee releases a PO to the supplier (po_release_service).
+    # NULL = line from before the gate (visible as before); PENDING = waiting for
+    # release; RELEASED = released; ON_HOLD = held back with a reason.
+    release_status: Mapped[str | None] = mapped_column(String(16), index=True)
+    release_requested_at: Mapped[datetime | None] = mapped_column(DateTime)
+    release_decided_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    release_decided_by: Mapped[str | None] = mapped_column(String(255))
+    release_decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    release_reason: Mapped[str | None] = mapped_column(String(500))
+
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

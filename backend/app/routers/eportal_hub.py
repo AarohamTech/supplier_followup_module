@@ -41,6 +41,7 @@ from ..schemas.communication_task import (
 from ..services import compose_service
 from ..services import po_followup_service
 from ..services.po_open_lines import open_line_clause, open_lines
+from ..services.po_visibility import supplier_visible_clause
 from ..services import task_assignment_service as assign
 from ..services import task_visibility as task_vis
 from . import communication as comm  # shared task logic (one source of truth)
@@ -403,6 +404,7 @@ def _build_scoped_supplier_entry(
             ProcurementRecord.owner_emp_code == emp_code,
             func.upper(ProcurementRecord.supplier_name) == upper,
             open_line_clause(),  # closed lines do not count (po_open_lines)
+            supplier_visible_clause(),  # only POs the supplier can see
         )
     ).all()
 

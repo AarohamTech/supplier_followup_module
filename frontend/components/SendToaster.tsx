@@ -5,7 +5,7 @@
 // the sending happens server-side in the scheduler. Mounted once in AppShell.
 
 import { useEffect, useRef, useState } from "react";
-import { Mail, X } from "lucide-react";
+import { Mail, X } from "@/components/icons";
 
 import { api } from "@/lib/api";
 

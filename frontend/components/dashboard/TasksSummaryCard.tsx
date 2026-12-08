@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { ListChecks } from "lucide-react";
+import { ListChecks } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import type { PortalTaskDashboard } from "@/lib/types";
 

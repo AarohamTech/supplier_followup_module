@@ -10,7 +10,7 @@ import {
   RefreshCcw,
   Search,
   Send,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
@@ -293,7 +293,7 @@ export default function PortalCommHub({
     <div className="-m-5 flex h-[calc(100vh-65px)] flex-col bg-brand-surface sm:-m-6 lg:-m-8">
       {/* Header */}
       <header className="flex flex-wrap items-center gap-3 border-b border-brand-border bg-card px-6 py-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-red-50 text-signal-red">
+        <span className="icon-tile bg-red-50 text-signal-red">
           <MessagesSquare size={17} />
         </span>
         <div className="min-w-0">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Clock, Loader2, ScrollText } from "lucide-react";
+import { AlertTriangle, Clock, Loader2, ScrollText } from "@/components/icons";
 
 import { api, type MailLogParams } from "@/lib/api";
 import type { MailLogItem, MailLogResponse } from "@/lib/types";

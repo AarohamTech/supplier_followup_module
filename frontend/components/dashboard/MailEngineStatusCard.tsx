@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, Mail, AlertTriangle, Send, RefreshCcw } from "lucide-react";
+import { RefreshCcw } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { MailEngineHealth } from "@/lib/types";
+import { Panel } from "./viz";
 
 export default function MailEngineStatusCard() {
   const [health, setHealth] = useState<MailEngineHealth | null>(null);
@@ -30,80 +31,66 @@ export default function MailEngineStatusCard() {
   const running = health?.scheduler_running;
 
   const stats = [
-    {
-      label: "Pending Queue",
-      value: q?.pending_outbox ?? "—",
-      icon: <Mail size={15} className="text-blue-600" />,
-      tone: "bg-blue-50",
-    },
-    {
-      label: "Failed Mails",
-      value: q?.failed_outbox ?? "—",
-      icon: <AlertTriangle size={15} className="text-rose-600" />,
-      tone: "bg-rose-50",
-    },
-    {
-      label: "Sent Today",
-      value: q?.sent_today ?? "—",
-      icon: <Send size={15} className="text-green-600" />,
-      tone: "bg-green-50",
-    },
+    { label: "Pending Queue", value: q?.pending_outbox },
+    { label: "Failed Mails", value: q?.failed_outbox, bad: true },
+    { label: "Sent Today", value: q?.sent_today },
   ];
+  const link = (name: string, s?: { ok?: boolean; enabled?: boolean }) => {
+    const state = s?.ok ? "OK" : s?.enabled === false ? "Off" : "Down";
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span aria-hidden="true" className={`h-2 w-2 rounded-full ${s?.ok ? "bg-signal-green" : s?.enabled === false ? "bg-brand-muted/50" : "bg-signal-red"}`} />
+        {name} {state}
+      </span>
+    );
+  };
 
   return (
-    <div className="card p-4">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <Activity size={16} className="text-brand-dark" />
-          <span className="font-semibold text-sm">Mail Engine</span>
-          <span
-            className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-              running ? "bg-green-100 text-green-700" : "bg-rose-100 text-rose-700"
-            }`}
-          >
+    <Panel
+      title={
+        <span className="flex items-center gap-2.5">
+          Mail Engine
+          <span className={`inline-flex items-center gap-1.5 text-[13px] font-normal ${running ? "text-brand-muted" : "text-signal-red"}`}>
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${running ? "bg-signal-green" : "bg-signal-red"}`} />
             {running ? "Running" : "Stopped"}
           </span>
-        </div>
+        </span>
+      }
+      action={
         <button
           type="button"
           onClick={load}
           disabled={loading}
-          className="text-brand-muted hover:text-brand-dark"
+          className="grid h-8 w-8 place-items-center rounded-full text-brand-muted transition-colors hover:bg-subtle hover:text-brand-dark active:scale-[0.97]"
           aria-label="Refresh engine status"
         >
-          <RefreshCcw size={13} className={loading ? "animate-spin" : ""} />
+          <RefreshCcw size={14} className={loading ? "animate-spin" : ""} />
         </button>
+      }
+    >
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] md:items-center">
+        <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-brand-border bg-brand-border">
+          {stats.map((s) => (
+            <div key={s.label} className="bg-card px-3 py-2.5">
+              <div className={`font-display text-2xl font-semibold leading-none ${s.bad && (s.value ?? 0) > 0 ? "text-signal-red" : "text-brand-dark"}`}>
+                {s.value ?? "—"}
+              </div>
+              <div className="mt-1 text-xs text-brand-muted">{s.label}</div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-brand-muted">
+          {link("SMTP", health?.smtp)}
+          {link("IMAP", health?.imap)}
+          {health?.last_error?.message ? (
+            <span className="min-w-0 max-w-full truncate text-signal-red" title={health.last_error.message}>
+              {health.last_error.job_name}: {health.last_error.message}
+            </span>
+          ) : (
+            <span>No recent errors</span>
+          )}
+        </div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {stats.map((s) => (
-          <div key={s.label} className={`rounded-lg p-2.5 ${s.tone}`}>
-            <div className="flex items-center gap-1.5">{s.icon}</div>
-            <div className="text-lg font-semibold mt-1 leading-none">{s.value}</div>
-            <div className="text-[10px] text-brand-muted mt-1">{s.label}</div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 flex items-center justify-between text-[11px] text-brand-muted">
-        <span>
-          SMTP{" "}
-          <span className={health?.smtp.ok ? "text-green-600" : "text-rose-600"}>
-            {health?.smtp.ok ? "OK" : health?.smtp.enabled === false ? "Off" : "Down"}
-          </span>
-        </span>
-        <span>
-          IMAP{" "}
-          <span className={health?.imap.ok ? "text-green-600" : "text-rose-600"}>
-            {health?.imap.ok ? "OK" : health?.imap.enabled === false ? "Off" : "Down"}
-          </span>
-        </span>
-        {health?.last_error?.message ? (
-          <span className="text-rose-600 truncate max-w-[140px]" title={health.last_error.message}>
-            {health.last_error.job_name}: {health.last_error.message}
-          </span>
-        ) : (
-          <span className="text-green-600">No recent errors</span>
-        )}
-      </div>
-    </div>
+    </Panel>
   );
 }

@@ -2,6 +2,7 @@ from .agent_subscription import AgentSubscription
 from .app_setting import AppSetting
 from .asn import Asn, AsnEvent, AsnItem
 from .communication_message import CommunicationMessage
+from .commitment_request import CommitmentRequest
 from .communication_task import CommunicationTask
 from .company import Company
 from .crm_ingest_log import CrmIngestLog
@@ -31,6 +32,7 @@ __all__ = [
     "Asn",
     "AsnEvent",
     "AsnItem",
+    "CommitmentRequest",
     "CommunicationMessage",
     "CommunicationTask",
     "Company",

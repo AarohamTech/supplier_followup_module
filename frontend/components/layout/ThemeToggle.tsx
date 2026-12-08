@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun } from "lucide-react";
+import { Moon, Sun } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 

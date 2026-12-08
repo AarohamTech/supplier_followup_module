@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Ban, ClipboardList, Columns3, Loader2 } from "lucide-react";
+import { Ban, ClipboardList, Columns3, Loader2 } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtQtyUom } from "@/lib/format";
@@ -198,7 +198,7 @@ export default function EmployeeOrdersPage() {
           <h1 className="page-title">{t("My Orders")}</h1>
           <p className="page-subtitle">{t("Every PO line assigned to you, material-wise — live from the CRM.")}</p>
         </div>
-        <span className="grid h-9 w-9 place-items-center rounded-lg bg-red-50 text-signal-red"><ClipboardList size={17} /></span>
+        <span className="icon-tile bg-red-50 text-signal-red"><ClipboardList size={17} /></span>
       </div>
       {error && <div className="card p-3 text-xs text-signal-red">{error}</div>}
 

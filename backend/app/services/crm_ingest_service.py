@@ -781,6 +781,9 @@ def _bulk_upsert(db: Session, raw_rows: list[dict[str, Any]]) -> tuple[int, int,
             continue  # unchanged — skip the write entirely
         row_values = _col_values(payload)
         row_values["source_hash"] = h
+        # New lines wait for an employee to release them (po_release_service).
+        # Not in the conflict update below, so an existing line keeps its state.
+        row_values["release_status"] = "PENDING"
         to_upsert.append(row_values)
 
     tbl = ProcurementRecord.__table__
@@ -980,6 +983,14 @@ def poll_and_ingest(
 
     label = desk_label or cfg.desk_id
     t0 = time.time()
+    from . import po_release_service
+
+    try:
+        # Switch the release gate on before the first gated upsert.
+        po_release_service.ensure_gate_ready(db)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        log.exception("[crm] release gate init failed (ignored)")
     try:
         feed = fetch_desk(cfg)
         kept = [r for r in feed if _ingestible(r)]
@@ -1010,6 +1021,11 @@ def poll_and_ingest(
              fetched=len(feed), generated=len(generated),
              created=created, updated=updated, skipped=skipped, errors=0,
              duration_ms=duration_ms, message=message)
+    try:
+        po_release_service.sync_pending(db)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        log.exception("[crm] release gate sync failed (ignored)")
     if created or updated:
         _auto_send_after_ingest(db)
 

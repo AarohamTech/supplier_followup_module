@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { Loader2, Mail, Save, Send, Sparkles, X } from "lucide-react";
+import { Loader2, Mail, Save, Send, Sparkles, X } from "@/components/icons";
 import PageHeader from "@/components/layout/PageHeader";
 import { useT } from "@/lib/i18n";
 

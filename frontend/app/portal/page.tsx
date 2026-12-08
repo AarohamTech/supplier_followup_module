@@ -2,40 +2,93 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, FileSpreadsheet, Layers, ShieldAlert, Clock, Truck } from "lucide-react";
+import { FileSpreadsheet, Truck } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useErrorText, useT } from "@/lib/i18n";
-import type { PortalPo, PortalSummary, PortalTaskDashboard } from "@/lib/types";
-import { AsnCards, StatCard } from "@/components/portal/PortalCards";
-import CriticalPos from "@/components/portal/CriticalPos";
-import SignalDonut from "@/components/dashboard/SignalDonut";
-import TasksSummaryCard from "@/components/dashboard/TasksSummaryCard";
+import type { CommunicationTask, PortalPo, PortalSummary, PortalTaskDashboard } from "@/lib/types";
+import {
+  AttentionList,
+  BuyerTasks,
+  DeliveryCalendar,
+  OrderHealth,
+  ShipmentFlow,
+} from "@/components/portal/SupplierDashboard";
+
+// Last dashboard data, kept for this browser tab so a return visit paints at
+// once and refreshes in the background. Keyed by user so a different sign-in
+// in the same tab never sees another supplier's orders.
+const CACHE_KEY = "portal-dashboard-v1";
+type Cached = { uid: number; summary: PortalSummary; pos: PortalPo[]; taskDash: PortalTaskDashboard | null; tasks: CommunicationTask[] };
+
+function readCache(uid: number | undefined): Cached | null {
+  if (uid == null || typeof window === "undefined") return null;
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null") as Cached | null;
+    return c && c.uid === uid ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+// Tasks carry the internal PO counter; show the vendor PO number the supplier
+// knows (same swap as the Tasks page).
+function withPoRefs(list: CommunicationTask[], pos: PortalPo[]): CommunicationTask[] {
+  const refs = new Map<string, string>();
+  for (const po of pos) {
+    if (!po.po_ref) continue;
+    for (const c of po.supplier_po_nos?.length ? po.supplier_po_nos : [po.supplier_po_no]) refs.set(c, po.po_ref);
+  }
+  return list.map((x) => (x.supplier_po_no && refs.has(x.supplier_po_no) ? { ...x, supplier_po_no: refs.get(x.supplier_po_no)! } : x));
+}
+
+/** The Attention list owns the 1-second clock, so only it re-renders each tick. */
+function LiveAttention({ pos, tasks }: { pos: PortalPo[]; tasks: CommunicationTask[] }) {
+  const [now, setNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <AttentionList pos={pos} tasks={tasks} now={now} />;
+}
 
 export default function PortalDashboard() {
   const { user } = useAuth();
   const { t } = useT();
   const errorText = useErrorText();
-  const [summary, setSummary] = useState<PortalSummary | null>(null);
-  const [pos, setPos] = useState<PortalPo[]>([]);
-  const [tasks, setTasks] = useState<PortalTaskDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [cached] = useState(() => readCache(user?.id));
+  const [summary, setSummary] = useState<PortalSummary | null>(cached?.summary ?? null);
+  const [pos, setPos] = useState<PortalPo[]>(cached?.pos ?? []);
+  const [taskDash, setTaskDash] = useState<PortalTaskDashboard | null>(cached?.taskDash ?? null);
+  const [tasks, setTasks] = useState<CommunicationTask[]>(cached?.tasks ?? []);
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    // Orders and summary draw the page; the task calls fill in when they land
+    // instead of holding the whole dashboard back.
+    const taskDashP = api.portalTasksDashboard().catch(() => null);
+    const tasksP = api.portalTasks().catch(() => [] as CommunicationTask[]);
     (async () => {
       try {
-        const [s, p, t] = await Promise.all([
-          api.portalSummary(),
-          api.portalPos(),
-          api.portalTasksDashboard().catch(() => null),
-        ]);
-        if (!cancelled) {
-          setSummary(s);
-          setPos(p.items);
-          setTasks(t);
+        const [s, p] = await Promise.all([api.portalSummary(), api.portalPos()]);
+        if (cancelled) return;
+        setSummary(s);
+        setPos(p.items);
+        setLoading(false);
+        const [d, list] = await Promise.all([taskDashP, tasksP]);
+        if (cancelled) return;
+        const mapped = withPoRefs(list, p.items);
+        setTaskDash(d);
+        setTasks(mapped);
+        if (user?.id != null) {
+          try {
+            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ uid: user.id, summary: s, pos: p.items, taskDash: d, tasks: mapped } satisfies Cached));
+          } catch {
+            /* storage full or blocked: the cache is only a speed-up */
+          }
         }
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
@@ -46,125 +99,57 @@ export default function PortalDashboard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user?.id]);
 
   const name = summary?.supplier_name || user?.supplier_name || t("Supplier");
+  const urgent = pos.filter((p) => !p.completed && ["BLACK", "RED"].includes((p.overall_signal || "").toUpperCase())).length;
+  const unread = pos.reduce((a, p) => a + (p.unread_inbound ?? 0), 0);
 
-  // Signal mix derived from the PO list (suppliers have no DashboardKpis endpoint).
-  const sig = { green: 0, yellow: 0, red: 0, black: 0 };
-  for (const p of pos) {
-    const s = (p.overall_signal || "").toUpperCase();
-    if (s === "GREEN") sig.green++;
-    else if (s === "YELLOW") sig.yellow++;
-    else if (s === "RED") sig.red++;
-    else if (s === "BLACK") sig.black++;
-  }
+  const status = loading
+    ? t("Loading your orders…")
+    : urgent > 0
+      ? t(urgent === 1 ? "{n} order needs action today." : "{n} orders need action today.", { n: urgent })
+      : unread > 0
+        ? t(unread === 1 ? "Your buyer sent {n} new message." : "Your buyer sent {n} new messages.", { n: unread })
+        : t("Everything is on track today.");
 
   return (
     <div className="page-stack">
       <div className="page-header">
-        <div>
+        <div className="min-w-0">
           <h1 className="page-title">{t("Welcome, {name}", { name })}</h1>
-          <p className="page-subtitle">{t("Your purchase orders and shipment notices at a glance.")}</p>
+          <p className={`page-subtitle ${urgent > 0 ? "font-medium text-signal-red" : ""}`}>{status}</p>
         </div>
-        <Link href="/portal/asn" className="btn-primary">
-          <Truck size={14} /> {t("Go to ASN Portal")}
-        </Link>
-      </div>
-
-      {error && <div className="rounded-md bg-red-50 px-3 py-2 text-xs text-signal-red">{errorText(error)}</div>}
-
-      {/* Critical Black POs with a live red overdue countdown */}
-      {!loading && <CriticalPos pos={pos} />}
-
-      {/* PO summary */}
-      <div>
-        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-muted">
-          {t("Purchase Orders")}
-        </div>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatCard
-            label={t("Total POs")}
-            value={loading ? "—" : summary?.total_pos ?? 0}
-            icon={Layers}
-            tint="bg-blue-50 text-blue-600"
-          />
-          <StatCard
-            label={t("Pending POs")}
-            sub={t("Awaiting delivery")}
-            value={loading ? "—" : summary?.pending_pos ?? 0}
-            icon={Clock}
-            tint="bg-amber-50 text-amber-600"
-          />
-          <StatCard
-            label={t("Completed POs")}
-            sub={t("Delivered via ASN")}
-            value={loading ? "—" : summary?.completed_pos ?? 0}
-            icon={CheckCircle2}
-            tint="bg-emerald-50 text-emerald-600"
-          />
-          <StatCard
-            label={t("Blocked / Black")}
-            sub={t("Critical attention")}
-            value={loading ? "—" : summary?.blocked_count ?? 0}
-            icon={ShieldAlert}
-            tint="bg-subtle text-brand-dark"
-            strong
-          />
-        </div>
-      </div>
-
-      {/* Signal mix + tasks overview */}
-      {!loading && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <SignalDonut
-            title="PO Signal Mix"
-            green={sig.green}
-            yellow={sig.yellow}
-            red={sig.red}
-            black={sig.black}
-          />
-          <TasksSummaryCard data={tasks} href="/portal/tasks" />
-        </div>
-      )}
-
-      {/* ASN summary */}
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-muted">
-            {t("Shipments (ASN)")}
-          </div>
-          <Link href="/portal/asn" className="text-xs font-medium text-signal-red hover:underline">
-            {t("View all →")}
+        <div className="page-actions">
+          <Link href="/portal/pos" className="btn-outline">
+            <FileSpreadsheet size={14} /> {t("My Purchase Orders")}
+          </Link>
+          <Link href="/portal/asn" className="btn-primary">
+            <Truck size={14} /> {t("Go to ASN Portal")}
           </Link>
         </div>
-        <AsnCards s={summary?.asn ?? null} />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Link href="/portal/pos" className="card p-5 hover:border-signal-red">
-          <div className="flex items-center gap-3">
-            <div className="icon-tile bg-red-50 text-signal-red">
-              <FileSpreadsheet size={16} />
-            </div>
-            <div>
-              <div className="font-semibold text-brand-dark">{t("My Purchase Orders")}</div>
-              <div className="text-xs text-brand-muted">{t("Review PO-wise material status and progress.")}</div>
-            </div>
+      {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{errorText(error)}</div>}
+
+      {loading ? (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div className="skeleton h-80 rounded-xl lg:col-span-2" />
+          <div className="skeleton h-80 rounded-xl" />
+        </div>
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <div className="ck-rise flex min-w-0 flex-col gap-4 lg:col-span-2">
+            <LiveAttention pos={pos} tasks={tasks} />
+            <DeliveryCalendar pos={pos} />
           </div>
-        </Link>
-        <Link href="/portal/asn" className="card p-5 hover:border-signal-red">
-          <div className="flex items-center gap-3">
-            <div className="icon-tile bg-red-50 text-signal-red">
-              <Truck size={16} />
-            </div>
-            <div>
-              <div className="font-semibold text-brand-dark">{t("ASN Portal")}</div>
-              <div className="text-xs text-brand-muted">{t("Create and track Advance Shipping Notices.")}</div>
-            </div>
+          <div className="ck-rise flex min-w-0 flex-col gap-4" style={{ animationDelay: "60ms" }}>
+            <OrderHealth pos={pos} total={summary?.total_pos ?? pos.length} completed={summary?.completed_pos ?? 0} />
+            <ShipmentFlow asn={summary?.asn ?? null} />
+            <BuyerTasks dash={taskDash} tasks={tasks} />
           </div>
-        </Link>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 import { useStore } from "@/lib/store";
-import { Search } from "lucide-react";
+import { Search } from "@/components/icons";
 
 export default function QuickFilters() {
   const filters = useStore((s) => s.filters);

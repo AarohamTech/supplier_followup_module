@@ -9,7 +9,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2 } from "@/components/icons";
 
 import { LogoLockup } from "@/components/brand/Logo";
 import { publicPoAck } from "@/lib/api";

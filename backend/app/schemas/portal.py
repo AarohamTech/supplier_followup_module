@@ -1,7 +1,7 @@
 """DTOs for the supplier portal surface (dashboard summary + PO list)."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -97,6 +97,27 @@ class PortalPoMaterial(BaseModel):
     commitment_qty: Optional[float] = None
     commitment_status: Optional[str] = None
     commitment_remark: Optional[str] = None
+    # Approval workflow (portal dates need buyer approval; approved = frozen).
+    approval_state: str = "NONE"            # NONE / PENDING / APPROVED / REJECTED
+    frozen: bool = False
+    pending_date: Optional[date] = None
+    last_rejection_reason: Optional[str] = None
+    history: list["PortalCommitmentHistory"] = Field(default_factory=list)
+
+
+class PortalCommitmentHistory(BaseModel):
+    iteration: int
+    kind: str                                # INITIAL / CHANGE
+    source: str                              # PORTAL / EMAIL
+    proposed_date: date
+    previous_date: Optional[date] = None
+    moved_days: Optional[int] = None
+    status: str                              # PENDING / APPROVED / REJECTED / NOT_APPLIED
+    supplier_remark: Optional[str] = None
+    requested_at: Optional[datetime] = None
+    decided_by: Optional[str] = None
+    decided_at: Optional[datetime] = None
+    decision_reason: Optional[str] = None
 
 
 class PortalCommitmentItem(BaseModel):

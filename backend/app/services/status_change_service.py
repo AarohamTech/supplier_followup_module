@@ -20,7 +20,7 @@ from ..core.config import settings
 from ..models.communication_message import CommunicationMessage
 from ..models.procurement import ProcurementRecord
 from ..models.status_change_log import StatusChangeLog
-from . import po_followup_service
+from . import commitment_approval_service, po_followup_service
 from .reply_table_parser import parse_reply_table
 
 log = logging.getLogger(__name__)
@@ -248,6 +248,32 @@ def apply_material_reply_table(
         commitment_date_value = row.get("commitment_date")
         supplier_status = row.get("supplier_status")
         supplier_remark = row.get("remark")
+        matched = _match_material_records(
+            db,
+            message=message,
+            material_code=row.get("material_code"),
+            material_name=row.get("material_name"),
+            quantity=quantity,
+        )
+        # Lines whose date was approved are frozen: an emailed date is only
+        # logged in the commitment history (NOT_APPLIED), never applied.
+        if not matched and message.procurement_record_id:
+            own = db.get(ProcurementRecord, message.procurement_record_id)
+            if own is not None and commitment_approval_service.is_frozen(db, own.id):
+                matched = [own]
+        frozen = [r for r in matched if commitment_approval_service.is_frozen(db, r.id)]
+        if frozen and commitment_date_value is not None:
+            for rec in frozen:
+                commitment_approval_service.record_email_not_applied(
+                    db, rec,
+                    supplier_id=message.supplier_id,
+                    proposed_date=commitment_date_value,
+                    proposed_qty=quantity,
+                    supplier_status=supplier_status,
+                    supplier_remark=supplier_remark,
+                )
+            if len(frozen) == len(matched):
+                continue
         commitment = po_followup_service.upsert_commitment(
             db,
             supplier_po_no=message.supplier_po_no,
@@ -265,13 +291,9 @@ def apply_material_reply_table(
         )
         ids.append(commitment.id)
 
-        for rec in _match_material_records(
-            db,
-            message=message,
-            material_code=row.get("material_code"),
-            material_name=row.get("material_name"),
-            quantity=quantity,
-        ):
+        for rec in matched:
+            if rec in frozen and commitment_date_value is not None:
+                continue
             _mirror_commitment_to_record(
                 rec,
                 quantity=quantity,

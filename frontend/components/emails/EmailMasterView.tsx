@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { History, KeyRound, Mail, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { History, KeyRound, Mail, Pencil, Plus, RefreshCw, Save, Trash2, X } from "@/components/icons";
 
 import type { LoginProvisioningSummary, SupplierEmail } from "@/lib/types";
 import { useT } from "@/lib/i18n";

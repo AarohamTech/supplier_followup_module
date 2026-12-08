@@ -30,6 +30,7 @@ from ..models.user import User
 from ..schemas.asn import AsnCreate, AsnEventIn, AsnListOut, AsnOut, AsnSummaryOut, AsnUpdate
 from ..schemas.communication_task import CommunicationTaskOut
 from ..schemas.portal import (
+    PortalCommitmentHistory,
     PortalCommitmentSubmit,
     PortalEscalateIn,
     PortalMessage,
@@ -50,6 +51,7 @@ from ..services import mail_config_service, message_html
 from ..services import communication_message_service as msg_service
 from ..services import notification_service as notif
 from ..services import po_followup_service
+from ..services import commitment_approval_service as commitment_svc
 from ..services.ai_service import AIDisabledError
 
 log = logging.getLogger(__name__)
@@ -301,7 +303,7 @@ def po_materials(
         return []
     rows = _po_lines(db, name, counters)
     commits = _commitments_by_material(db, counters, name)
-    return [_material_out(r, _commitment_for(r, commits)) for r in rows]
+    return _materials_with_approval(db, rows, commits)
 
 
 def _po_lines(db: Session, supplier_name: str | None, counters: list[str]) -> list[ProcurementRecord]:
@@ -378,8 +380,8 @@ def _commitment_for(
     return max(siblings, key=lambda c: c.updated_at or datetime.min)
 
 
-def _material_out(r: ProcurementRecord, c: SupplierMaterialCommitment | None) -> PortalPoMaterial:
-    return PortalPoMaterial(
+def _material_out(r: ProcurementRecord, c: SupplierMaterialCommitment | None, reqs: list | None = None) -> PortalPoMaterial:
+    m = PortalPoMaterial(
         procurement_record_id=r.id,
         crm_no=r.crm_no,
         material_name=r.material_name,
@@ -395,6 +397,31 @@ def _material_out(r: ProcurementRecord, c: SupplierMaterialCommitment | None) ->
         commitment_status=c.supplier_status if c else None,
         commitment_remark=c.supplier_remark if c else None,
     )
+    return _with_approval(m, reqs or [])
+
+
+def _with_approval(m: PortalPoMaterial, reqs: list) -> PortalPoMaterial:
+    st = commitment_svc.state_of(reqs)
+    m.approval_state = st["state"]
+    m.frozen = st["frozen"]
+    m.pending_date = st["pending"].proposed_date if st["pending"] is not None else None
+    m.last_rejection_reason = st["last_rejected"].decision_reason if st["last_rejected"] is not None else None
+    m.history = [
+        PortalCommitmentHistory(
+            iteration=q.iteration, kind=q.kind, source=q.source,
+            proposed_date=q.proposed_date, previous_date=q.previous_date,
+            moved_days=(q.proposed_date - q.previous_date).days if q.previous_date else None,
+            status=q.status, supplier_remark=q.supplier_remark, requested_at=q.requested_at,
+            decided_by=q.decided_by, decided_at=q.decided_at, decision_reason=q.decision_reason,
+        )
+        for q in reqs
+    ]
+    return m
+
+
+def _materials_with_approval(db: Session, rows: list[ProcurementRecord], commits) -> list[PortalPoMaterial]:
+    hist = commitment_svc.history(db, [r.id for r in rows])
+    return [_material_out(r, _commitment_for(r, commits), hist.get(r.id, [])) for r in rows]
 
 
 @router.post("/pos/{supplier_po_no}/commitments", response_model=list[PortalPoMaterial])
@@ -410,6 +437,8 @@ def submit_commitments(
         raise HTTPException(404, "PO not found for your account")
 
     saved = 0
+    errors: list[str] = []
+    hist = commitment_svc.history(db, [i.procurement_record_id for i in payload.items])
     for item in payload.items:
         rec = db.get(ProcurementRecord, item.procurement_record_id)
         # Only accept rows that actually belong to this supplier's PO (any
@@ -428,41 +457,43 @@ def submit_commitments(
                 cdate = None
         if cdate is None:
             continue  # a commitment requires a committed dispatch date
-        po_followup_service.upsert_commitment(
-            db,
-            # Stored under the line's own counter — commitment identity stays
-            # (supplier, counter, material), whichever counter the URL used.
-            supplier_po_no=rec.supplier_po_no,
-            material_name=rec.material_name,
-            procurement_record_id=rec.id,
-            supplier_id=user.supplier_id,
-            supplier_name=name,
-            material_code=rec.crm_no,
-            commitment_qty=item.commitment_qty,
-            commitment_date_value=cdate,
-            supplier_status=item.supplier_status or "CONFIRMED",
-            supplier_remark=item.supplier_remark,
-            reply_mail_id=None,
-            commit=False,
-        )
-        if cdate is not None:
-            rec.commitment_date = cdate
-        saved += 1
+        st = commitment_svc.state_of(hist.get(rec.id, []))
+        # Unchanged rows are not re-submitted: the date already waiting for
+        # approval, or the current official date (frozen, or no request yet).
+        if st["pending"] is not None and st["pending"].proposed_date == cdate:
+            continue
+        official = rec.commitment_date.date() if isinstance(rec.commitment_date, datetime) else rec.commitment_date
+        if st["pending"] is None and official == cdate and (st["frozen"] or st["state"] == "NONE"):
+            continue
+        try:
+            # Portal dates no longer apply directly: each becomes a request the
+            # buyer approves; approval writes the official commitment.
+            commitment_svc.submit_from_portal(
+                db, rec, user=user, supplier_id=user.supplier_id,
+                proposed_date=cdate, proposed_qty=item.commitment_qty,
+                supplier_status=item.supplier_status, supplier_remark=item.supplier_remark,
+            )
+            saved += 1
+        except commitment_svc.CommitmentError as e:
+            errors.append(str(e))
 
+    if errors:
+        db.rollback()
+        raise HTTPException(400, "; ".join(errors))
     db.commit()
     if saved:
         notif.safe(
             notif.notify_po_owners, db,
-            type="COMMITMENT_RECEIVED",
-            title=f"Commitment received from {name or 'a supplier'}",
-            body=f"PO {supplier_po_no}: {saved} material(s) committed",
-            link="/mail-history",
+            type="COMMITMENT_APPROVAL",
+            title=f"Commitment date to approve from {name or 'a supplier'}",
+            body=f"PO {supplier_po_no}: {saved} material date(s) waiting for approval",
+            link="/commitment-approvals",
             supplier_id=user.supplier_id,
             supplier_po_no=supplier_po_no,
         )
     commits = _commitments_by_material(db, counters, name)
     rows = _po_lines(db, name, counters)
-    return [_material_out(r, _commitment_for(r, commits)) for r in rows]
+    return _materials_with_approval(db, rows, commits)
 
 
 # ── PO tasks (read-only view of the internal team's tasks for this PO) ────────

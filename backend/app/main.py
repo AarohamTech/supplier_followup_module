@@ -18,6 +18,8 @@ from .core.logging import setup_logging
 from .core.schema_evolve import drop_cross_company_fks, ensure_columns, relax_users_email_unique
 from .core.tenant_middleware import TenantMiddleware
 from .database import Base, engine, ensure_schema, SessionLocal
+from .routers import commitment_approvals
+from .routers import po_approvals
 from .routers import (
     ai,
     ai_insights,
@@ -104,6 +106,21 @@ async def lifespan(app: FastAPI):
                     log.info("Ensured company schemas: %s", ", ".join(created))
         except Exception:  # noqa: BLE001
             log.exception("Company schema creation failed (continuing)")
+        # PO release gate: switch on once per company schema before any CRM sync.
+        try:
+            from .core.tenant import use_company
+            from .services import po_release_service
+
+            with SessionLocal() as _gdb:
+                schemas = ["public"] + [
+                    c.schema_name for c in company_service.list_active(_gdb)
+                    if c.schema_name and c.schema_name != "public"
+                ]
+            for _schema in schemas:
+                with use_company(_schema), SessionLocal() as _gdb:
+                    po_release_service.ensure_gate_ready(_gdb)
+        except Exception:  # noqa: BLE001
+            log.exception("PO release gate init failed (continuing)")
     else:
         log.info("RUN_STARTUP_INIT=false — skipping schema/seed bootstrap")
     # Load the company registry cache UNCONDITIONALLY so the tenant middleware can
@@ -172,6 +189,8 @@ app.include_router(po_view.router)
 # route itself. See docs/progress.md for the permission matrix.
 _rbac = [Depends(require_writer_for_writes)]
 app.include_router(procurement.router, dependencies=_rbac)
+app.include_router(commitment_approvals.router, dependencies=_rbac)
+app.include_router(po_approvals.router, dependencies=_rbac)
 app.include_router(attachments.router, dependencies=_rbac)
 app.include_router(suppliers.router, dependencies=_rbac)
 app.include_router(supplier_emails.router, dependencies=_rbac)
@@ -202,6 +221,9 @@ app.include_router(portal.router, dependencies=[Depends(get_current_supplier)])
 
 # Employee portal surface: scoped to the logged-in employee account (own POs).
 app.include_router(employee_portal.router, dependencies=[Depends(get_current_employee)])
+# Commitment-date approvals (employee side).
+app.include_router(commitment_approvals.eportal_router, dependencies=[Depends(get_current_employee)])
+app.include_router(po_approvals.eportal_router, dependencies=[Depends(get_current_employee)])
 
 # Employee-scoped Communication Hub: mirrors the staff hub endpoint-for-endpoint
 # but every payload is scoped to the employee's owned POs (own-PO security boundary).

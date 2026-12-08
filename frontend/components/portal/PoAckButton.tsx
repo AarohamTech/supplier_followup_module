@@ -4,7 +4,7 @@
 // signed mail link; once acknowledged it shows when.
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, ThumbsUp } from "lucide-react";
+import { CheckCircle2, Loader2, ThumbsUp } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtAckTime } from "@/lib/format";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Loader2 } from "lucide-react";
+import { Bot, Loader2 } from "@/components/icons";
 
 // Cycles through descriptive steps so the user sees the agent actively working
 // during a long (multi-tool) run, instead of a static "Thinking…". The elapsed

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FileText, Loader2, Paperclip, X } from "lucide-react";
+import { FileText, Loader2, Paperclip, X } from "@/components/icons";
 
 import { getToken } from "@/lib/auth-token";
 import { useT } from "@/lib/i18n";

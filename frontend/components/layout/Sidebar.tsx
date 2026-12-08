@@ -29,10 +29,13 @@ import {
   UserCog,
   Wand2,
   X,
-} from "lucide-react";
+  CalendarCheck,
+  PackageCheck,
+} from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import RailBrand from "@/components/layout/RailBrand";
 import type { Role } from "@/lib/types";
 
 type NavItem = {
@@ -58,6 +61,8 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/purchase-orders", label: "Orders", icon: ClipboardList, minRole: "admin" },
       { href: "/cancel-requests", label: "Cancel Requests", icon: Ban, minRole: "admin" },
       { href: "/po-followups", label: "PO Follow-ups", icon: FileSpreadsheet },
+      { href: "/po-approvals", label: "PO Approvals", icon: PackageCheck },
+      { href: "/commitment-approvals", label: "Commitment Approvals", icon: CalendarCheck },
       { href: "/suppliers", label: "Supplier Master", icon: Users },
       { href: "/emails", label: "Email Master", icon: Mail },
       { href: "/asns", label: "Shipments (ASN)", icon: Truck },
@@ -106,7 +111,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
 
         return (
           <div key={group.label}>
-            <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-muted">
+            <div className="nav-group-label">
               {group.label}
             </div>
             <div className="space-y-1">
@@ -120,7 +125,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "group relative flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium active:scale-[0.98]",
+                      "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium active:scale-[0.97]",
                       active
                         ? "bg-card text-brand-dark shadow-sm ring-1 ring-inset ring-brand-border before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r-full before:bg-signal-red"
                         : "text-brand-muted hover:bg-card hover:text-brand-dark",
@@ -143,12 +148,29 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** Group and label of the page at `path`, for the top bar's breadcrumb. */
+export function currentNav(path: string): { group: string; label: string } | null {
+  let best: { group: string; label: string; len: number } | null = null;
+  for (const g of groups) {
+    for (const it of g.items) {
+      if (isActivePath(path, it.href) && (!best || it.href.length > best.len)) {
+        best = { group: g.label, label: it.label, len: it.href.length };
+      }
+    }
+  }
+  return best ? { group: best.group, label: best.label } : null;
+}
+
 export default function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+  const { company } = useAuth();
   return (
     <>
-      <aside className="hidden w-64 shrink-0 border-r border-brand-border bg-subtle md:block">
-        <div className="sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto px-3 py-5">
-          <NavList />
+      <aside className="nav-shell hidden w-64 shrink-0 md:block">
+        <div className="sticky top-0 flex h-screen flex-col">
+          <RailBrand title={company?.brand_name || "H-Connect"} href="/" />
+          <div className="flex-1 overflow-y-auto px-3 py-5">
+            <NavList />
+          </div>
         </div>
       </aside>
 
@@ -160,7 +182,7 @@ export default function Sidebar({ open = false, onClose }: { open?: boolean; onC
             onClick={onClose}
             aria-label="Close navigation"
           />
-          <aside className="mobile-nav-drawer relative h-full w-[min(20rem,86vw)] border-r border-brand-border bg-subtle shadow-2xl">
+          <aside className="nav-shell mobile-nav-drawer relative h-full w-[min(20rem,86vw)] shadow-2xl">
             <div className="flex h-16 items-center justify-between border-b border-brand-border px-4">
               <div>
                 <div className="text-sm font-semibold text-brand-dark">Supplier Follow-up</div>

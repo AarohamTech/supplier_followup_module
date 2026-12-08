@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Inbox, Loader2, Sparkles } from "lucide-react";
+import { Inbox, Loader2, Sparkles } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import type { CustomerMail, CustomerReply } from "@/lib/types";

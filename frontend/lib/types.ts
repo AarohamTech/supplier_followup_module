@@ -1754,6 +1754,113 @@ export interface PortalPoMaterial {
   commitment_qty?: number | null;
   commitment_status?: string | null;
   commitment_remark?: string | null;
+  // Approval workflow: portal dates need buyer approval; approved = frozen.
+  approval_state?: CommitmentApprovalState;
+  frozen?: boolean;
+  pending_date?: string | null;
+  last_rejection_reason?: string | null;
+  history?: PortalCommitmentHistory[];
+}
+
+export type CommitmentApprovalState = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+export type CommitmentRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "NOT_APPLIED";
+
+export interface PortalCommitmentHistory {
+  iteration: number;
+  kind: "INITIAL" | "CHANGE";
+  source: "PORTAL" | "EMAIL";
+  proposed_date: string;
+  previous_date?: string | null;
+  moved_days?: number | null;
+  status: CommitmentRequestStatus;
+  supplier_remark?: string | null;
+  requested_at?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_reason?: string | null;
+}
+
+export interface CommitmentRequest {
+  id: number;
+  procurement_record_id: number;
+  supplier_id?: number | null;
+  supplier_name?: string | null;
+  supplier_po_no: string;
+  po_short_ref?: string | null;
+  material_name: string;
+  crm_no?: string | null;
+  uom?: string | null;
+  owner_emp_code?: string | null;
+  need_date?: string | null;
+  iteration: number;
+  kind: "INITIAL" | "CHANGE";
+  source: "PORTAL" | "EMAIL";
+  proposed_date: string;
+  proposed_qty?: number | null;
+  supplier_status?: string | null;
+  supplier_remark?: string | null;
+  previous_date?: string | null;
+  status: CommitmentRequestStatus;
+  requested_by?: string | null;
+  requested_at?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_reason?: string | null;
+  moved_days?: number | null;
+  late_days?: number | null;
+}
+
+export interface CommitmentRequestList {
+  items: CommitmentRequest[];
+  counts: Record<string, number>;
+}
+
+export interface CommitmentDecisionResult {
+  done: number[];
+  errors: string[];
+}
+
+// PO release gate: a new CRM PO waits for an employee before the supplier sees it.
+export type PoReleaseStatus = "PENDING" | "ON_HOLD" | "RELEASED";
+
+export interface PoReleaseLine {
+  id: number;
+  material_name: string;
+  crm_no?: string | null;
+  qty?: number | null;
+  uom?: string | null;
+  rate?: number | null;
+  need_date?: string | null;
+  signal?: string | null;
+}
+
+export interface PoReleaseGroup {
+  key: string;
+  supplier_name?: string | null;
+  po_ref: string;
+  supplier_po_nos: string[];
+  customer_name?: string | null;
+  owner_emp_code?: string | null;
+  po_date?: string | null;
+  earliest_need?: string | null;
+  value?: number | null;
+  signal?: string | null;
+  status: PoReleaseStatus;
+  requested_at?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  reason?: string | null;
+  lines: PoReleaseLine[];
+}
+
+export interface PoReleaseList {
+  items: PoReleaseGroup[];
+  counts: Record<string, number>;
+}
+
+export interface PoReleaseResult {
+  done: string[];
+  errors: string[];
 }
 
 export interface PortalCommitmentItem {

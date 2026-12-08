@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, Fragment, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtNum, signalClass, overdueDays } from "@/lib/format";
-import { ChevronDown, ChevronRight, Mail, Sparkles, Loader2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, Mail, Sparkles, Loader2, SlidersHorizontal } from "@/components/icons";
 import type { ProcurementRecord } from "@/lib/types";
 import PoPdfButton from "@/components/po/PoPdfButton";
 

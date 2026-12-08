@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Database, Loader2, RefreshCw, Scale } from "lucide-react";
+import { Database, Loader2, RefreshCw, Scale } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";

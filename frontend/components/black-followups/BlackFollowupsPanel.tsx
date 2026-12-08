@@ -19,7 +19,7 @@ import {
   ThumbsUp,
   ThumbsDown,
   History as HistoryIcon,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";

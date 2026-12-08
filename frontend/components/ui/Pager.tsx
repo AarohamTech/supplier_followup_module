@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "@/components/icons";
 
 const navBtn =
   "inline-flex h-7 items-center gap-1 rounded-md border border-brand-border bg-card px-2 text-xs font-medium text-brand-dark hover:bg-subtle active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40";

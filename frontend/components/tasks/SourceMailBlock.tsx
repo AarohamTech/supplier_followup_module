@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Mail, Paperclip } from "lucide-react";
+import { Mail, Paperclip } from "@/components/icons";
 
 import { AttachmentChips } from "@/components/attachments/Attachments";
 import { useT } from "@/lib/i18n";

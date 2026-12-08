@@ -1,11 +1,11 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { LogOut, Menu } from "lucide-react";
+import { LogOut, Menu } from "@/components/icons";
 
 import { Logo, ZanvarMark } from "@/components/brand/Logo";
 import { useAuth } from "@/lib/auth";
-import SupplierSidebar from "@/components/portal/SupplierSidebar";
+import SupplierSidebar, { currentNavLabel } from "@/components/portal/SupplierSidebar";
 import NotificationBell from "@/components/NotificationBell";
 import ThemeToggle from "@/components/layout/ThemeToggle";
 import { LanguageToggle, useT } from "@/lib/i18n";
@@ -27,13 +27,16 @@ export default function SupplierShell({
 }) {
   const { user, logout } = useAuth();
   const pathname = usePathname();
+  const pageLabel = currentNavLabel(pathname);
   const { t } = useT();
   const name = user?.supplier_name || user?.full_name || user?.email || t("Supplier");
   const initial = name.charAt(0).toUpperCase();
 
   return (
-    <div className="flex min-h-screen flex-col bg-brand-surface">
-      <header className="sticky top-0 z-30 border-b border-brand-border bg-card">
+    <div className="flex min-h-screen bg-brand-surface">
+      <SupplierSidebar open={open} onClose={onClose} />
+      <div className="flex min-w-0 flex-1 flex-col">
+      <header className="app-topbar sticky top-0 z-30">
         <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-2 px-4 sm:gap-4 sm:px-6 lg:px-8">
           <button
             type="button"
@@ -43,7 +46,8 @@ export default function SupplierShell({
           >
             <Menu size={18} />
           </button>
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          {/* Phones: the rail is hidden, so the brand stays here. */}
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3 md:hidden">
             <ZanvarMark size={32} />
             <span className="shrink-0 text-signal-red">
               <Logo size={30} />
@@ -52,11 +56,16 @@ export default function SupplierShell({
               <span className="truncate text-sm font-semibold leading-tight text-brand-dark sm:text-[15px]">
                 {t("Supplier Portal")}
               </span>
-              <span className="hidden text-xs text-brand-muted leading-tight sm:block">
-                {t("Purchase orders, communication and shipments")}
-              </span>
             </div>
           </div>
+          {/* Desktop: the brand is in the rail; show where you are. */}
+          {pageLabel && (
+            <div className="hidden min-w-0 items-center gap-1.5 text-sm md:flex">
+              <span className="text-brand-muted">{t("Supplier Portal")}</span>
+              <span aria-hidden className="text-brand-border">/</span>
+              <span className="truncate font-medium text-brand-dark">{t(pageLabel)}</span>
+            </div>
+          )}
           <div className="flex-1" />
           <div className="flex items-center gap-1 sm:gap-2.5">
             {/* EN | मराठी — on phones it lives in the menu drawer (SupplierSidebar). */}
@@ -66,9 +75,9 @@ export default function SupplierShell({
             <div className="hidden h-6 w-px bg-brand-border sm:block" />
             <div className="hidden text-right sm:block">
               <div className="text-sm font-medium">{name}</div>
-              <div className="text-[10px] uppercase text-brand-muted tracking-wider">{t("Supplier")}</div>
+              <div className="text-xs text-brand-muted">{t("Supplier")}</div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-red-50 text-xs font-semibold text-signal-red ring-1 ring-inset ring-red-100">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-signal-red/10 text-xs font-semibold text-signal-red ring-1 ring-inset ring-signal-red/20">
               {initial}
             </div>
             <button
@@ -83,9 +92,7 @@ export default function SupplierShell({
         </div>
       </header>
 
-      <div className="flex-1 flex min-h-0">
-        <SupplierSidebar open={open} onClose={onClose} />
-        <main
+      <main
           key={pathname}
           className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8"
         >

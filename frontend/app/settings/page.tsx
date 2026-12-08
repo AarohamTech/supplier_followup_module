@@ -13,7 +13,7 @@ import { signalClass } from "@/lib/format";
 import PageHeader from "@/components/layout/PageHeader";
 import MainMailboxSettings from "@/components/settings/MainMailboxSettings";
 import MailSendWindowSettings from "@/components/settings/MailSendWindowSettings";
-import { Settings } from "lucide-react";
+import { Settings } from "@/components/icons";
 
 const SCHEDULER_FIELDS: { key: string; label: string }[] = [
   { key: "MAIL_FETCH_INTERVAL_MINUTES", label: "Mail Fetch (min)" },

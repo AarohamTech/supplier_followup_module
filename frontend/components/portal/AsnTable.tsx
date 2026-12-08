@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "@/components/icons";
 
 import { stageMeta } from "@/lib/asn";
 import { fmtDate } from "@/lib/format";

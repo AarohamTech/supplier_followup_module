@@ -23,6 +23,12 @@
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);       /* enter / exit, press */
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);   /* on-screen movement */
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);    /* drawers, side panels */
+    /* Critically damped spring (no overshoot) and a light-bounce spring, sampled
+       into linear() so plain CSS transitions can use them. */
+    --spring: linear(0, 0.059, 0.183, 0.325, 0.461, 0.579, 0.677, 0.755, 0.817, 0.864, 0.9, 0.927, 0.947, 0.961, 0.972, 0.98, 0.986, 0.99, 0.993, 0.995, 0.996, 0.997, 0.998, 0.999, 1);
+    --spring-bounce: linear(0, 0.053, 0.174, 0.322, 0.471, 0.606, 0.72, 0.811, 0.881, 0.932, 0.967, 0.99, 1.004, 1.012, 1.015, 1.015, 1.014, 1.012, 1.009, 1.007, 1.005, 1.004, 1.002, 1.001, 1);
+    /* Navigation rail (always dark, in both themes). */
+    --nav-bg: 17 24 39;
     --red-50: 254 242 242;
     --red-100: 254 226 226;
     --red-200: 254 202 202;
@@ -50,6 +56,7 @@
     --subtle: 31 38 48;
     --ink: 22 27 34;
     --focus-ring: 244 63 78;
+    --nav-bg: 10 13 18;
   }
 
   /* Company 101 (Enterprise) — light-blue accent. Applied via <html data-company="101">.
@@ -87,7 +94,12 @@
     background: rgb(var(--brand-surface));
     color: rgb(var(--brand-dark));
     text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
+  /* Page titles use the condensed display cut with tight tracking. */
+  h1 { font-family: var(--font-display), var(--font-sans), system-ui, sans-serif; letter-spacing: -0.015em; }
 
   /* Figures in tables and KPI tiles line up column-to-column. */
   table, .kpi-num, .tabular { font-variant-numeric: tabular-nums; }
@@ -116,27 +128,73 @@
 
 @layer components {
   .card { @apply rounded-lg border border-brand-border bg-card shadow-card; }
-  .kpi-num { @apply text-3xl font-semibold tracking-tight; }
+  .kpi-num { @apply font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.01em]; }
   .page-stack { @apply space-y-5; }
-  .page-header { @apply flex flex-wrap items-start justify-between gap-3; }
+  .page-header { @apply flex flex-wrap items-end justify-between gap-3; }
   .page-actions { @apply flex flex-wrap items-center gap-2; }
-  .page-title { @apply text-lg font-semibold text-brand-dark sm:text-xl; }
-  .page-subtitle { @apply mt-0.5 text-xs leading-relaxed text-brand-muted; }
+  .page-title { @apply font-display text-xl font-semibold leading-[1.1] tracking-[-0.02em] text-brand-dark sm:text-[26px]; }
+  .page-subtitle { @apply mt-1 max-w-2xl text-[13px] leading-snug text-brand-muted; }
   .icon-tile { @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-lg; }
-  .badge { @apply inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold; }
+  .badge { @apply inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold; }
   .badge-overdue { @apply bg-red-50 text-signal-red dark:bg-red-500/15 dark:text-red-300; }
   .badge-due { @apply bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300; }
   .badge-track { @apply bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300; }
   .badge-critical { @apply bg-black text-white dark:bg-white/15 dark:text-white; }
-  .chip { @apply inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs bg-subtle border border-brand-border text-brand-dark; }
-  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-md bg-signal-red px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-red-700 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50; }
-  .btn-dark { @apply inline-flex items-center justify-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:opacity-90 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50; }
-  .btn-outline { @apply inline-flex items-center justify-center gap-2 rounded-md border border-brand-border bg-card px-3 py-1.5 text-sm font-medium text-brand-dark hover:bg-subtle active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50; }
-  .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-brand-muted hover:bg-subtle hover:text-brand-dark active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50; }
-  .input { @apply w-full rounded-md border border-brand-border bg-card px-3 py-2 text-sm text-brand-dark outline-none placeholder:text-brand-muted focus:border-signal-red; }
-  .table-header { @apply text-[11px] uppercase tracking-wider text-brand-muted font-semibold; }
+  .chip { @apply inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-card border border-brand-border text-brand-dark hover:bg-subtle; }
+  .btn-primary { @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-md bg-signal-red px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50; }
+  .btn-dark { @apply inline-flex min-h-[36px] items-center justify-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50; }
+  .btn-outline { @apply inline-flex min-h-[36px] items-center justify-center gap-2 rounded-md border border-brand-border bg-card px-3 py-1.5 text-sm font-semibold text-brand-dark hover:bg-subtle active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50; }
+  .btn-ghost { @apply inline-flex min-h-[36px] items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-brand-muted hover:bg-subtle hover:text-brand-dark active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50; }
+  .input { @apply w-full rounded-md border border-brand-border bg-card px-3 py-2 text-sm text-brand-dark outline-none placeholder:text-brand-muted hover:border-brand-muted/50 focus:border-signal-red focus:ring-2 focus:ring-signal-red/15; }
+  /* Sentence-case column heads: quieter than tracked capitals. */
+  .table-header { @apply text-xs font-semibold normal-case tracking-normal text-brand-muted; }
   .table-shell { @apply overflow-x-auto rounded-lg border border-brand-border bg-card; }
   .empty-state { @apply rounded-lg border border-dashed border-brand-border bg-card p-8 text-center text-sm text-brand-muted; }
+
+  /* Navigation rail. Re-points the theme tokens inside it, so every existing
+     text-brand-*, bg-card and ring class in the sidebars renders light-on-dark
+     with no markup changes. Signal/brand accents are inherited untouched. */
+  .nav-shell {
+    --brand-dark: 255 255 255;
+    --brand-muted: 156 163 175;
+    --card: 31 41 55;
+    --subtle: 31 41 55;
+    --brand-border: 31 41 55;
+    color-scheme: dark;
+    background-color: rgb(var(--nav-bg));
+    color: rgb(209 213 219);
+  }
+  .dark .nav-shell {
+    --card: 28 34 44;
+    --subtle: 28 34 44;
+    --brand-border: 28 34 44;
+  }
+  /* Sent-mail chat bubble: ink, with the same token re-point as the nav so
+     chips, tables and text inside stay legible. */
+  .bubble-me {
+    --brand-dark: 255 255 255;
+    --brand-muted: 203 213 225;
+    --card: 31 41 55;
+    --subtle: 31 41 55;
+    --brand-border: 55 65 81;
+    background-color: rgb(var(--nav-bg));
+    color: rgb(255 255 255);
+  }
+  .nav-group-label { @apply mb-1 px-3 text-xs font-medium text-brand-muted; }
+
+  /* Top bar: white, spanning the page column only. The dark rail runs the full
+     window height beside it and carries the brand (RailBrand). */
+  .app-topbar {
+    background-color: rgb(var(--card));
+    border-bottom: 1px solid rgb(var(--brand-border));
+  }
+  /* The client logo carries its own white square; round it on the dark rail. */
+  .nav-shell img[src="/zanvar-logo.png"] { border-radius: 6px; }
+  .glass {
+    background-color: rgb(var(--card) / 0.76);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
 }
 
 /* Animations (system-wide). */
@@ -155,8 +213,8 @@
 /* Entrances use @starting-style: the browser animates from these values on
    mount, no JS state needed. Browsers without support just show the element. */
 .mobile-nav-backdrop { opacity: 1; transition: opacity .2s var(--ease-out); }
-.mobile-nav-drawer   { transform: translateX(0); transition: transform .3s var(--ease-drawer); }
-.side-panel-right    { transform: translateX(0); transition: transform .3s var(--ease-drawer); }
+.mobile-nav-drawer   { transform: translateX(0); transition: transform .52s var(--spring); }
+.side-panel-right    { transform: translateX(0); transition: transform .52s var(--spring); }
 
 /* Modals: backdrop fades, panel rises a touch and scales from 0.96 (never 0).
    Modals stay centred — they are not anchored to a trigger. */
@@ -164,7 +222,7 @@
 .modal-panel {
   opacity: 1;
   transform: none;
-  transition: opacity .2s var(--ease-out), transform .24s var(--ease-out);
+  transition: opacity .2s var(--ease-out), transform .41s var(--spring-bounce);
 }
 
 /* Dropdowns/popovers anchored to a trigger on their right edge. */
@@ -174,6 +232,10 @@
   transform-origin: top right;
   transition: opacity .15s var(--ease-out), transform .18s var(--ease-out);
 }
+
+/* Communication Hub: toast arrival. */
+@keyframes hubToast { from { opacity: 0; transform: translateY(12px) scale(0.96); } }
+.hub-toast { animation: hubToast .41s var(--spring-bounce) both; }
 
 /* Skeleton shimmer for loading rows. */
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
@@ -208,7 +270,15 @@
    instantly. */
 button, a, .chip, input, select, textarea {
   transition: background-color .15s ease, color .15s ease, box-shadow .15s ease,
-              opacity .15s ease, border-color .15s ease, transform .16s var(--ease-out);
+              opacity .15s ease, border-color .15s ease, transform .1s ease-out;
+}
+
+/* Materials fall back to solid surfaces when the OS asks for it. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass { background-color: rgb(var(--card)); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .app-topbar, .glass { background-color: rgb(var(--card)); backdrop-filter: none; -webkit-backdrop-filter: none; border-color: rgb(var(--brand-dark)); }
 }
 
 /* Accessibility: honour the OS "reduce motion" setting. Reduced motion means
@@ -219,8 +289,82 @@ button, a, .chip, input, select, textarea {
     transition-property: opacity, color, background-color, border-color !important;
     scroll-behavior: auto !important;
   }
-  .animate-slide-down { animation-name: fadeIn; }
+  .animate-slide-down, .hub-toast { animation-name: fadeIn; }
   .animate-pulse-ring, .logo-anim rect, .logo-anim path, .skeleton { animation: none; }
   .modal-panel, .popover-panel, .mobile-nav-drawer, .side-panel-right { transform: none !important; }
   [class*="active:scale"]:active { transform: none; }
 }
+
+/* ── Buyer cockpit (dashboard top) ───────────────────────────────────────── */
+@keyframes ckRise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ckRise2 { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ckGrow { from { transform: scaleY(0); } }
+@keyframes ckGrowX { from { transform: scaleX(0); } }
+@keyframes ckPop { 0% { opacity: 0; transform: scale(.6); } 70% { opacity: 1; transform: scale(1.2); } }
+@keyframes ckFade { from { opacity: 0; } }
+@keyframes ckDraw { from { stroke-dashoffset: 24; } }
+@keyframes ckBob { 0%, 100% { transform: none; } 50% { transform: translateY(-2px); } }
+.ck-rise { animation: ckRise 320ms var(--spring) both; }
+.ck-in0 { animation: ckRise 360ms var(--spring) both; }
+.ck-in1 { animation: ckRise2 360ms var(--spring) both; }   /* swapped name replays the stagger on filter */
+.ck-bars { transform-origin: bottom; animation: ckGrow 700ms var(--spring) both; transition: opacity 260ms ease; }
+.ck-growx { transform-origin: left; animation: ckGrowX 700ms var(--spring) both; }
+.ck-pop { animation: ckPop 420ms ease-out both; }
+.ck-fade { animation: ckFade 400ms ease both; }
+.ck-check { stroke-dasharray: 24; animation: ckDraw 360ms ease-out both; }
+.ck-order { transition: transform 260ms var(--spring), opacity 200ms ease, background-color 200ms ease; }
+.ck-day { position: relative; transition: transform 260ms var(--spring); -webkit-tap-highlight-color: transparent; }
+.ck-seg { transition: background-color 200ms ease, height 520ms var(--spring); }
+.ck-mk { transition: opacity 260ms ease; }
+.ck-days[data-sel] .ck-day:not([aria-pressed="true"]) .ck-bars,
+.ck-days[data-sel] .ck-day:not([aria-pressed="true"]) .ck-mk { opacity: .35; }
+.ck-days[data-sel] .ck-day:not([aria-pressed="true"]):hover .ck-bars { opacity: .8; }
+.ck-day[aria-pressed="true"] { transform: translateY(-4px); }
+.ck-tip { opacity: 0; transform: translateY(4px); transition: opacity 140ms ease, transform 200ms var(--spring); pointer-events: none; }
+.ck-day:focus-visible .ck-tip { opacity: 1; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .ck-day:hover .ck-tip { opacity: 1; transform: none; }
+  .ck-day:hover .ck-mk { animation: ckBob 500ms ease; }
+}
+.ck-truck { transition: left 1100ms cubic-bezier(.45, 0, .2, 1), color 300ms ease; }
+.ck-road { transition: width 1100ms cubic-bezier(.45, 0, .2, 1), background-color 300ms ease; }
+.ck-ring { transition: stroke-dashoffset 800ms var(--spring), opacity 200ms ease; }
+.ck-toast { transition: transform 320ms var(--spring), opacity 200ms ease, visibility 200ms; }
+@media (prefers-reduced-motion: reduce) {
+  .ck *, .ck-toast { animation: none !important; }
+  .ck-order, .ck-day, .ck-seg, .ck-truck, .ck-road, .ck-ring, .ck-toast, .ck-tip { transition-property: opacity !important; }
+  .ck-day[aria-pressed="true"] { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ck-growx, .ck-fade, .ck-pop { animation: none !important; }
+}
+
+/* Icon tiles are inverted across every portal: each tile keeps its own colour
+   as a solid fill with a white icon, instead of a pale tint with a coloured
+   icon. Red tiles use the brand accent, so they follow the company theme (red,
+   or blue for company 101). The tint classes stay in the markup; these rules
+   repaint them. */
+.icon-tile {
+  --tile: var(--nav-bg);
+  background-color: rgb(var(--tile)) !important;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0) 60%);
+  color: #fff !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.10), 0 1px 2px rgb(var(--tile) / 0.30), 0 4px 10px -4px rgb(var(--tile) / 0.45);
+}
+.icon-tile.bg-red-50                       { --tile: var(--brand-red); }
+.icon-tile.bg-ink                          { --tile: var(--nav-bg); }
+.icon-tile.bg-indigo-50                    { --tile: 79 70 229; }   /* indigo-600 */
+.icon-tile:is(.bg-violet-50, .bg-violet-100) { --tile: 124 58 237; } /* violet-600 */
+.icon-tile.bg-blue-50                      { --tile: 37 99 235; }   /* blue-600 */
+.icon-tile.bg-amber-50                     { --tile: 217 119 6; }   /* amber-600 */
+.icon-tile.bg-emerald-50                   { --tile: 5 150 105; }   /* emerald-600 */
+.dark .icon-tile.bg-indigo-50                      { --tile: 99 102 241; }
+.dark .icon-tile:is(.bg-violet-50, .bg-violet-100) { --tile: 139 92 246; }
+.dark .icon-tile.bg-blue-50                        { --tile: 59 130 246; }
+.dark .icon-tile.bg-amber-50                       { --tile: 245 158 11; }
+.dark .icon-tile.bg-emerald-50                     { --tile: 16 185 129; }
+.dark .icon-tile {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 4px 12px -4px rgb(var(--tile) / 0.55);
+}
+/* The dark-mode page header tile sits on a near-black page; lift it a step. */
+.dark .icon-tile.bg-ink { --tile: 38 44 54; }

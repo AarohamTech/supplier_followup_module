@@ -1,20 +1,22 @@
 "use client";
 import { useStore } from "@/lib/store";
-import { MessageCircleOff } from "lucide-react";
+import { Panel } from "./viz";
 
 export default function NoReplySince() {
   const list = useStore((s) => s.list);
-  const noReply = (list?.items ?? []).filter((r) => !r.last_supplier_reply && (r.signal === "RED" || r.signal === "BLACK")).length;
+  const urgent = (list?.items ?? []).filter((r) => r.signal === "RED" || r.signal === "BLACK");
+  const noReply = urgent.filter((r) => !r.last_supplier_reply).length;
+  const share = urgent.length ? Math.round((noReply / urgent.length) * 100) : 0;
   return (
-    <div className="card p-4">
-      <div className="mb-2 flex items-center gap-2">
-        <MessageCircleOff size={14} className="text-signal-red" />
-        <div className="text-sm font-semibold">Black / red without reply</div>
+    <Panel title="Black / red without reply">
+      <div className="flex items-baseline gap-2">
+        <span className="font-display text-[30px] font-semibold leading-none text-brand-dark">{noReply}</span>
+        <span className="text-[13px] text-brand-muted">of {urgent.length} on this page</span>
       </div>
-      <div className="flex items-end gap-3">
-        <div className="text-3xl font-semibold tracking-tight text-brand-dark">{noReply}</div>
-        <div className="pb-1 text-xs leading-relaxed text-brand-muted">Black or red records awaiting a supplier response</div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-subtle" title={`${share}% have no supplier reply`}>
+        <span className="ck-growx block h-full rounded-full bg-signal-red" style={{ width: `${share}%`, minWidth: noReply ? 4 : 0 }} />
       </div>
-    </div>
+      <p className="mt-2 text-xs leading-relaxed text-brand-muted">Black or red records awaiting a supplier response</p>
+    </Panel>
   );
 }

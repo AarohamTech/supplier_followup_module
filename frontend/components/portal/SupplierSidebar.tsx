@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertCircle, LayoutDashboard, FileSpreadsheet, MessagesSquare, ListChecks, Sparkles, Truck, X } from "lucide-react";
+import { Flag, LayoutDashboard, FileSpreadsheet, MessagesSquare, ListChecks, Sparkles, Truck, X } from "@/components/icons";
 
 import { LanguageToggle, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import RailBrand from "@/components/layout/RailBrand";
 
 // Labels are English source strings, translated with t() where they render.
 const items = [
@@ -14,7 +15,7 @@ const items = [
   { href: "/portal/pos", label: "My Purchase Orders", icon: FileSpreadsheet },
   { href: "/portal/tasks", label: "Tasks", icon: ListChecks },
   { href: "/portal/communication", label: "Communication Hub", icon: MessagesSquare },
-  { href: "/portal/issues", label: "Raise an Issue", icon: AlertCircle },
+  { href: "/portal/issues", label: "Raise an Issue", icon: Flag },
   { href: "/portal/asn", label: "ASN Portal", icon: Truck },
 ];
 
@@ -38,7 +39,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "group relative flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium active:scale-[0.98]",
+              "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium active:scale-[0.97]",
               active
                 ? "bg-card text-brand-dark shadow-sm ring-1 ring-inset ring-brand-border before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r-full before:bg-signal-red"
                 : "text-brand-muted hover:bg-card hover:text-brand-dark",
@@ -57,23 +58,29 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** English label of the page at `path`, for the top bar (translate with t()). */
+export function currentNavLabel(path: string): string | null {
+  const hit = items.filter((it) => isActive(path, it.href)).sort((a, b) => b.href.length - a.href.length)[0];
+  return hit ? hit.label : null;
+}
+
 export default function SupplierSidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
   const { t } = useT();
   return (
     <>
-      <aside className="hidden w-64 shrink-0 border-r border-brand-border bg-subtle md:block">
-        <div className="sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto px-3 py-5">
-          <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-muted">
-            {t("Supplier Portal")}
+      <aside className="nav-shell hidden w-64 shrink-0 md:block">
+        <div className="sticky top-0 flex h-screen flex-col">
+          <RailBrand title={t("Supplier Portal")} href="/portal" />
+          <div className="flex-1 overflow-y-auto px-3 py-5">
+            <NavList />
           </div>
-          <NavList />
         </div>
       </aside>
 
       {open && (
         <div className="fixed inset-0 z-40 md:hidden">
           <button type="button" className="mobile-nav-backdrop absolute inset-0 bg-black/30" onClick={onClose} aria-label={t("Close navigation")} />
-          <aside className="mobile-nav-drawer relative h-full w-[min(20rem,86vw)] border-r border-brand-border bg-subtle shadow-2xl">
+          <aside className="nav-shell mobile-nav-drawer relative h-full w-[min(20rem,86vw)] shadow-2xl">
             <div className="flex h-16 items-center justify-between border-b border-brand-border px-4">
               <div>
                 <div className="text-sm font-semibold text-brand-dark">{t("Supplier Portal")}</div>
@@ -86,7 +93,7 @@ export default function SupplierSidebar({ open = false, onClose }: { open?: bool
             <div className="h-[calc(100vh-4rem)] overflow-y-auto px-3 py-5">
               {/* Phones: the topbar has no room for EN | मराठी, so it sits here. */}
               <div className="mb-4 flex items-center justify-between px-3">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-muted">{t("Language")}</span>
+                <span className="text-xs font-medium text-brand-muted">{t("Language")}</span>
                 <LanguageToggle />
               </div>
               <NavList onNavigate={onClose} />

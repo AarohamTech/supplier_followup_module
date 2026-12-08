@@ -1,36 +1,33 @@
 "use client";
-import { ArrowUpRight, Bell, Clock, Edit3, Mail, LayoutGrid } from "lucide-react";
+import { ChevronRight, Clock, Edit3, Mail, BarChart3 } from "@/components/icons";
 import Link from "next/link";
+import { Panel } from "./viz";
 
 const actions = [
   { icon: Mail, title: "Generate follow-up", desc: "Open the PO mail queue", href: "/po-followups" },
   { icon: Clock, title: "Communication history", desc: "Review drafts and sent mail", href: "/mail-history" },
   { icon: Edit3, title: "Supplier email mapping", desc: "Maintain delivery addresses", href: "/emails" },
-  { icon: Bell, title: "Procurement reports", desc: "Review delay patterns", href: "/reports" },
+  { icon: BarChart3, title: "Procurement reports", desc: "Review delay patterns", href: "/reports" },
 ];
 
 export default function ActionCenter() {
   return (
-    <div className="card overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-brand-border px-4 py-3">
-        <LayoutGrid size={14} className="text-signal-red" />
-        <div className="text-sm font-semibold">Quick actions</div>
-      </div>
-      <div className="p-2">
+    <Panel title="Quick actions">
+      <div className="-mx-2 -mb-1 flex flex-col">
         {actions.map((a) => {
           const I = a.icon;
           return (
-            <Link key={a.title} href={a.href} className="group flex w-full items-center gap-3 rounded-md p-2.5 text-left hover:bg-subtle">
-              <div className="grid h-8 w-8 shrink-0 place-content-center rounded-md bg-subtle text-brand-muted group-hover:text-brand-dark"><I size={14} /></div>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{a.title}</div>
-                <div className="text-xs text-brand-muted">{a.desc}</div>
-              </div>
-              <ArrowUpRight size={13} className="text-gray-300 group-hover:text-brand-muted" />
+            <Link key={a.title} href={a.href} className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-subtle active:scale-[0.99]">
+              <I size={16} className="shrink-0 text-brand-muted transition-colors group-hover:text-brand-dark" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-brand-dark">{a.title}</span>
+                <span className="block truncate text-xs text-brand-muted">{a.desc}</span>
+              </span>
+              <ChevronRight size={15} className="text-brand-muted/60 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-muted" />
             </Link>
           );
         })}
       </div>
-    </div>
+    </Panel>
   );
 }

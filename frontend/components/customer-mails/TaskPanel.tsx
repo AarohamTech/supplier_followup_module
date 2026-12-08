@@ -7,7 +7,7 @@ import {
   PackageSearch,
   Plus,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons";
 import type { CommunicationTask } from "@/lib/types";
 import { useRenderCount } from "./hooks";
 

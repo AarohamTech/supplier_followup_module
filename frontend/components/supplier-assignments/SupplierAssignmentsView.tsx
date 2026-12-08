@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Pencil, RefreshCw, UserCheck, X } from "lucide-react";
+import { Loader2, Pencil, RefreshCw, UserCheck, X } from "@/components/icons";
 
 import type { AssignableUser, SupplierAssignmentRow } from "@/lib/types";
 import { useT } from "@/lib/i18n";

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { Send } from "lucide-react";
+import { Send } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import { useDebouncedCallback, useRenderCount } from "./hooks";
 

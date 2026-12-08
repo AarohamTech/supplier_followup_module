@@ -2,7 +2,7 @@
 
 import api from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "@/components/icons";
 import ComposeWorkspace, { type ComposeAdapter } from "@/components/compose/ComposeWorkspace";
 
 // Staff compose — suppliers or customers, full recipient auto-fill.

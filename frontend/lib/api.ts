@@ -91,6 +91,10 @@ import type {
   PortalSummary,
   PortalPoListResponse,
   PortalPoMaterial,
+  CommitmentRequestList,
+  CommitmentDecisionResult,
+  PoReleaseList,
+  PoReleaseResult,
   PortalCommitmentItem,
   PortalTask,
   PortalMessage,
@@ -1097,6 +1101,48 @@ export const api = {
     `/api/reports/workload/suppliers/${supplierId}/export`,
   workloadCustomerExportUrl: (name: string, signal?: string) =>
     `/api/reports/workload/customer-detail/export?name=${encodeURIComponent(name)}${signal ? `&signal=${encodeURIComponent(signal)}` : ""}`,
+
+  // ─── Commitment-date approvals (staff + employee portal) ───────────────
+  commitmentApprovals: (params: { status?: string; mine?: boolean; search?: string } = {}, scope: "staff" | "employee" = "staff") => {
+    const q = new URLSearchParams();
+    if (params.status) q.append("status", params.status);
+    if (params.mine && scope === "staff") q.append("mine", "true");
+    if (params.search) q.append("search", params.search);
+    const base = scope === "employee" ? "/api/eportal/commitment-approvals" : "/api/commitment-approvals";
+    const qs = q.toString();
+    return http<CommitmentRequestList>(`${base}${qs ? `?${qs}` : ""}`);
+  },
+  approveCommitments: (ids: number[], scope: "staff" | "employee" = "staff") =>
+    http<CommitmentDecisionResult>(
+      `${scope === "employee" ? "/api/eportal" : "/api"}/commitment-approvals/approve`,
+      { method: "POST", body: JSON.stringify({ ids }) },
+    ),
+  rejectCommitment: (id: number, reason: string, scope: "staff" | "employee" = "staff") =>
+    http<CommitmentDecisionResult>(
+      `${scope === "employee" ? "/api/eportal" : "/api"}/commitment-approvals/${id}/reject`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+
+  // PO release gate (staff app or employee portal).
+  poApprovals: (params: { status?: string; mine?: boolean; search?: string } = {}, scope: "staff" | "employee" = "staff") => {
+    const q = new URLSearchParams();
+    if (params.status) q.append("status", params.status);
+    if (params.mine && scope === "staff") q.append("mine", "true");
+    if (params.search) q.append("search", params.search);
+    const base = scope === "employee" ? "/api/eportal/po-approvals" : "/api/po-approvals";
+    const qs = q.toString();
+    return http<PoReleaseList>(`${base}${qs ? `?${qs}` : ""}`);
+  },
+  releasePos: (keys: string[], scope: "staff" | "employee" = "staff") =>
+    http<PoReleaseResult>(
+      `${scope === "employee" ? "/api/eportal" : "/api"}/po-approvals/release`,
+      { method: "POST", body: JSON.stringify({ keys }) },
+    ),
+  holdPo: (key: string, reason: string, scope: "staff" | "employee" = "staff") =>
+    http<PoReleaseResult>(
+      `${scope === "employee" ? "/api/eportal" : "/api"}/po-approvals/hold`,
+      { method: "POST", body: JSON.stringify({ key, reason }) },
+    ),
 
   // ─── Supplier portal (supplier accounts only) ─────────────────────────
   portalMe: () => http<PortalMe>("/api/portal/me"),

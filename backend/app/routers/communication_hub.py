@@ -29,6 +29,7 @@ from ..models.communication_message import CommunicationMessage
 from ..models.customer_mail import CustomerMail
 from ..models.mail_history import MailHistory
 from ..models.procurement import ProcurementRecord
+from ..services.po_visibility import supplier_visible_clause
 from ..models.supplier import SupplierMaster
 from ..models.supplier_email import SupplierEmail
 from ..schemas.communication_task import (
@@ -442,13 +443,14 @@ def comm_dashboard(
     return {
         "active_suppliers": _count(SupplierMaster, SupplierMaster.is_active.is_(True)),
         # Open lines only (po_open_lines), same as every other PO count.
-        "active_pos": _count(ProcurementRecord, open_line_clause()),
+        "active_pos": _count(ProcurementRecord, open_line_clause(), supplier_visible_clause()),
         "draft_mails": _count(MailHistory, MailHistory.sent_status == "DRAFT"),
         "sent_mails": _count(MailHistory, MailHistory.sent_status != "DRAFT"),
         "open_tasks": _task_count(CommunicationTask.status != "DONE"),
         "critical_escalations": _task_count(CommunicationTask.signal == "BLACK"),
         "delayed_pos": _count(
-            ProcurementRecord, ProcurementRecord.signal.in_(["RED", "BLACK"]), open_line_clause()
+            ProcurementRecord, ProcurementRecord.signal.in_(["RED", "BLACK"]), open_line_clause(),
+            supplier_visible_clause(),
         ),
         "waiting_supplier": _task_count(CommunicationTask.status == "WAITING_SUPPLIER"),
         "unread_inbound": _count(
@@ -473,7 +475,8 @@ def _live_supplier_keys(
         n.strip().upper()
         for n in db.scalars(
             select(ProcurementRecord.supplier_name)
-            .where(open_line_clause(), ProcurementRecord.supplier_name.isnot(None), *rec_conds)
+            .where(open_line_clause(), supplier_visible_clause(),
+                   ProcurementRecord.supplier_name.isnot(None), *rec_conds)
             .distinct()
         ).all()
         if n and n.strip()
@@ -579,6 +582,7 @@ def _build_supplier_entry(
         select(ProcurementRecord).where(
             func.upper(ProcurementRecord.supplier_name) == upper,
             open_line_clause(),
+            supplier_visible_clause(),  # only POs the supplier can see
             *rec_scope,
         )
     ).all()
@@ -740,7 +744,9 @@ def _pos_for_supplier(
     upper = supplier_name.strip().upper()
     records = db.scalars(
         select(ProcurementRecord)
-        .where(func.upper(ProcurementRecord.supplier_name) == upper)
+        # Only POs the supplier can see: CRM-approved and released
+        # (po_visibility). Unreleased POs live on the PO approvals page.
+        .where(func.upper(ProcurementRecord.supplier_name) == upper, supplier_visible_clause())
         .order_by(ProcurementRecord.shipment_date)
     ).all()
 

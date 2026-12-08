@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Ban, ChevronDown, ChevronRight, Loader2, SlidersHorizontal } from "lucide-react";
+import { Ban, ChevronDown, ChevronRight, Loader2, SlidersHorizontal } from "@/components/icons";
 
 import { overdueDays } from "@/lib/format";
 import { useT } from "@/lib/i18n";

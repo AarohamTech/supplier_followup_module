@@ -3,14 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  ListChecks,
-  AlertTriangle,
-  Clock,
-  CalendarClock,
-  Factory,
-  Users,
   Flame,
-  CheckCircle2,
+  Search,
   RefreshCcw,
   Plus,
   X,
@@ -22,7 +16,7 @@ import {
   Paperclip,
   PanelRightClose,
   PanelRightOpen,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { AttachButton, AttachmentDropArea } from "@/components/attachments/Attachments";
 import { AssigneePicker } from "@/components/tasks/AssigneePicker";
@@ -68,30 +62,33 @@ const SOURCE_OPTIONS: { value: TaskSource | ""; label: string }[] = [
 const PRIORITY_OPTS = ["LOW", "MEDIUM", "HIGH"];
 
 const PRIORITY_BADGE: Record<string, string> = {
-  HIGH: "bg-rose-100 text-rose-700",
-  MEDIUM: "bg-amber-100 text-amber-700",
+  HIGH: "bg-red-50 text-signal-red",
+  MEDIUM: "bg-amber-50 text-amber-700",
   LOW: "bg-subtle text-brand-muted",
 };
 
+// Escalation reads as BLACK, like the follow-up signals; the rest stay quiet.
 const SOURCE_BADGE: Record<string, string> = {
-  SUPPLIER: "bg-violet-100 text-violet-700",
-  CUSTOMER: "bg-cyan-100 text-cyan-700",
+  SUPPLIER: "bg-subtle text-brand-dark",
+  CUSTOMER: "bg-subtle text-brand-dark",
   INTERNAL: "bg-subtle text-brand-muted",
-  ESCALATION: "bg-rose-100 text-rose-700",
+  ESCALATION: "bg-ink text-white",
 };
 
 const PANEL_KEY = "eportal-tasks-assigned-panel";
 
+type TaskView = "agenda" | "kanban" | "table";
+
 function signalDot(signal?: string | null) {
   switch ((signal || "").toUpperCase()) {
     case "BLACK":
-      return "bg-black";
+      return "bg-signal-black";
     case "RED":
-      return "bg-rose-500";
+      return "bg-signal-red";
     case "YELLOW":
-      return "bg-amber-400";
+      return "bg-signal-yellow";
     case "GREEN":
-      return "bg-green-500";
+      return "bg-signal-green";
     default:
       return "bg-subtle";
   }
@@ -165,21 +162,22 @@ export interface PortalTaskPermissions {
 function Kpi({
   label,
   value,
-  icon,
-  tone,
+  mark,
+  valueClass = "",
 }: {
   label: string;
   value: number | string | undefined;
-  icon: ReactNode;
-  tone: string;
+  /** Small marker before the label (signal colour). */
+  mark?: string;
+  valueClass?: string;
 }) {
   return (
-    <div className="card p-3 flex items-center gap-3">
-      <div className={`h-9 w-9 rounded-lg flex items-center justify-center ${tone}`}>{icon}</div>
-      <div>
-        <div className="text-[11px] text-brand-muted leading-none">{label}</div>
-        <div className="text-lg font-semibold mt-1 leading-none">{value ?? "—"}</div>
+    <div className="bg-card px-4 py-3">
+      <div className="flex items-center gap-1.5 text-[13px] text-brand-muted">
+        {mark && <span aria-hidden className={`h-2 w-2 rounded-full ${mark}`} />}
+        {label}
       </div>
+      <div className={`kpi-num mt-0.5 text-[28px] ${valueClass}`}>{value ?? "—"}</div>
     </div>
   );
 }
@@ -210,7 +208,7 @@ export default function PortalTaskWorkspace({
   const [priority, setPriority] = useState("");
   const [search, setSearch] = useState("");
   const [quick, setQuick] = useState<QuickFilter>("all");
-  const [view, setView] = useState<"kanban" | "table">("kanban");
+  const [view, setView] = useState<TaskView>(permissions.readOnly ? "agenda" : "kanban");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [selected, setSelected] = useState<CommunicationTask | null>(null);
@@ -340,6 +338,7 @@ export default function PortalTaskWorkspace({
         scopeLabel={scopeLabel}
         view={view}
         setView={setView}
+        readOnly={permissions.readOnly}
         canCreate={permissions.canCreate && !!adapter.createTask}
         exportMineUrl={adapter.exportMineUrl}
         onCreate={() => setShowCreate(true)}
@@ -348,50 +347,63 @@ export default function PortalTaskWorkspace({
       />
 
       {message && (
-        <div className="card p-2.5 text-xs text-rose-700 bg-rose-50 flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-sm text-signal-red">
           <span>{errorText(message)}</span>
-          <button onClick={() => setMessage(null)}>
+          <button onClick={() => setMessage(null)} aria-label={t("Close")} className="rounded-full p-1 hover:bg-red-100">
             <X size={13} />
           </button>
         </div>
       )}
 
-      {/* KPI strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-        <Kpi label={t("Total")} value={kpiCounts.total_tasks} icon={<ListChecks size={16} className="text-brand-muted" />} tone="bg-subtle" />
-        <Kpi label={t("Open")} value={(kpiCounts.total_tasks ?? 0) - (kpiCounts.done ?? 0)} icon={<Clock size={16} className="text-blue-600" />} tone="bg-blue-100" />
-        <Kpi label={t("Overdue")} value={kpiCounts.overdue} icon={<AlertTriangle size={16} className="text-rose-600" />} tone="bg-rose-100" />
-        <Kpi label={t("Due Today")} value={kpiCounts.due_today} icon={<CalendarClock size={16} className="text-amber-600" />} tone="bg-amber-100" />
-        <Kpi label={t("Supplier")} value={kpiCounts.supplier_tasks} icon={<Factory size={16} className="text-violet-600" />} tone="bg-violet-100" />
-        <Kpi label={t("Customer")} value={kpiCounts.customer_tasks} icon={<Users size={16} className="text-cyan-600" />} tone="bg-cyan-100" />
-        <Kpi label={t("Escalations")} value={kpiCounts.escalation_tasks} icon={<Flame size={16} className="text-orange-600" />} tone="bg-orange-100" />
-        {showCompleted && (
-          <Kpi label={t("Completed")} value={kpiCounts.done} icon={<CheckCircle2 size={16} className="text-green-600" />} tone="bg-green-100" />
-        )}
-      </div>
+      {/* KPI strip (supplier: a focused summary of what is on them) */}
+      {permissions.readOnly ? (
+        <SupplierTaskSummary tasks={tasks} dashboard={dashboard} onPick={setQuick} />
+      ) : (
+      <section
+        aria-label={t(scopeLabel)}
+        className={`grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-brand-border bg-brand-border sm:grid-cols-4 ${
+          showCompleted ? "lg:grid-cols-8" : "lg:grid-cols-7"
+        }`}
+      >
+        <Kpi label={t("Total")} value={kpiCounts.total_tasks} />
+        <Kpi label={t("Open")} value={(kpiCounts.total_tasks ?? 0) - (kpiCounts.done ?? 0)} />
+        <Kpi label={t("Overdue")} value={kpiCounts.overdue} mark="bg-signal-red" valueClass={kpiCounts.overdue ? "text-signal-red" : ""} />
+        <Kpi label={t("Due Today")} value={kpiCounts.due_today} mark="bg-signal-yellow" />
+        <Kpi label={t("Supplier")} value={kpiCounts.supplier_tasks} />
+        <Kpi label={t("Customer")} value={kpiCounts.customer_tasks} />
+        <Kpi label={t("Escalations")} value={kpiCounts.escalation_tasks} mark="bg-signal-black" />
+        {showCompleted && <Kpi label={t("Completed")} value={kpiCounts.done} mark="bg-signal-green" />}
+      </section>
+      )}
 
       {/* Filter bar */}
-      <div className="card p-2.5 space-y-2">
+      <div className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Search title, PO, material…")}
-            className="border border-brand-border rounded px-2 py-1.5 text-sm flex-1 min-w-[180px]"
-          />
-          <select value={source} onChange={(e) => setSource(e.target.value as TaskSource | "")} className="border border-brand-border rounded px-2 py-1.5 text-sm">
-            {SOURCE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{t(o.label)}</option>
-            ))}
-          </select>
-          <select value={status} onChange={(e) => setStatus(e.target.value as TaskStatus | "")} className="border border-brand-border rounded px-2 py-1.5 text-sm">
+          <label className="relative min-w-[200px] flex-1">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("Search title, PO, material…")}
+              aria-label={t("Search title, PO, material…")}
+              className="input h-10 rounded-[10px] pl-9 text-[15px]"
+            />
+          </label>
+          {internal && (
+            <select value={source} onChange={(e) => setSource(e.target.value as TaskSource | "")} className="input h-10 w-auto rounded-[10px] pr-8">
+              {SOURCE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{t(o.label)}</option>
+              ))}
+            </select>
+          )}
+          <select value={status} onChange={(e) => setStatus(e.target.value as TaskStatus | "")} className="input h-10 w-auto rounded-[10px] pr-8">
             <option value="">{t("All statuses")}</option>
             {board.columns.map((c) => (
               <option key={c.key} value={c.key}>{t(c.label)}</option>
             ))}
           </select>
-          <select value={priority} onChange={(e) => setPriority(e.target.value)} className="border border-brand-border rounded px-2 py-1.5 text-sm">
+          <select value={priority} onChange={(e) => setPriority(e.target.value)} className="input h-10 w-auto rounded-[10px] pr-8">
             <option value="">{t("All priority")}</option>
             {PRIORITY_OPTS.map((p) => (
               <option key={p} value={p}>{t(p)}</option>
@@ -415,31 +427,34 @@ export default function PortalTaskWorkspace({
       {/* Board / Table + "Assigned by you" */}
       <div className="flex flex-col gap-3 xl:flex-row xl:items-start">
         <div className="min-w-0 flex-1">
-          {view === "kanban" ? (
+          {view === "agenda" ? (
+            <TaskAgenda tasks={filtered} columns={board.byKey} onOpen={setSelected} />
+          ) : view === "kanban" ? (
             <div className="flex gap-3 overflow-x-auto pb-3">
               {board.visible.map((col) => {
                 const list = grouped.get(col.key) ?? [];
                 return (
-                  <div key={col.key} className="flex-shrink-0 w-72">
-                    <div className="rounded-lg border border-brand-border bg-card shadow-sm">
-                      <div className="flex items-center justify-between px-3 py-2 border-b border-brand-border">
+                  <div key={col.key} className="w-72 flex-shrink-0">
+                    <div>
+                      <div className="mb-2 flex items-center justify-between px-1">
                         <div className="flex items-center gap-2">
-                          <span className={`h-2 w-2 rounded-full ${columnDot(col.color)}`} />
-                          <span className="text-xs font-semibold">{t(col.label)}</span>
+                          <span className={`h-2.5 w-2.5 rounded-full ${columnDot(col.color)}`} />
+                          <span className="text-[15px] font-semibold text-brand-dark">{t(col.label)}</span>
                         </div>
-                        <span className="text-[11px] text-brand-muted bg-subtle rounded-full px-1.5">{list.length}</span>
+                        <span className="tabular text-sm text-brand-muted">{list.length}</span>
                       </div>
-                      <div className="p-2 space-y-2 max-h-[calc(100vh-400px)] overflow-y-auto">
+                      <div className="min-h-[120px] max-h-[calc(100vh-360px)] space-y-2 overflow-y-auto rounded-xl bg-subtle p-2">
                         {list.map((task) => (
                           <PortalTaskCard
                             key={task.id}
                             task={task}
                             showAssignee={internal}
+                            showSupplier={internal}
                             onOpen={() => setSelected(task)}
                           />
                         ))}
                         {list.length === 0 && (
-                          <div className="text-[11px] text-brand-muted text-center py-4">{t("No tasks")}</div>
+                          <div className="rounded-lg border border-dashed border-brand-border py-6 text-center text-[13px] text-brand-muted">{t("No tasks")}</div>
                         )}
                       </div>
                     </div>
@@ -448,15 +463,15 @@ export default function PortalTaskWorkspace({
               })}
             </div>
           ) : (
-            <div className="card p-3 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="text-brand-muted border-b border-brand-border">
-                  <tr className="text-left">
+            <div className="table-shell">
+              <table className="w-full text-[13px]">
+                <thead className="border-b border-brand-border bg-subtle/60">
+                  <tr className="table-header text-left [&>th]:px-3 [&>th]:py-2.5">
                     <th className="py-2 pr-3">{t("Title")}</th>
                     <th className="py-2 pr-3">{t("Source")}</th>
                     <th className="py-2 pr-3">{t("Status")}</th>
                     <th className="py-2 pr-3">{t("Priority")}</th>
-                    <th className="py-2 pr-3">{t("Supplier / PO")}</th>
+                    <th className="py-2 pr-3">{internal ? t("Supplier / PO") : t("PO")}</th>
                     {internal && <th className="py-2 pr-3">{t("Assignee")}</th>}
                     {internal && <th className="py-2 pr-3">{t("Assigned by")}</th>}
                     <th className="py-2 pr-3">{t("Due")}</th>
@@ -466,7 +481,7 @@ export default function PortalTaskWorkspace({
                   {filtered.map((task) => {
                     const col = board.byKey.get(task.status);
                     return (
-                      <tr key={task.id} className="hover:bg-subtle cursor-pointer" onClick={() => setSelected(task)}>
+                      <tr key={task.id} className="cursor-pointer hover:bg-subtle/70 [&>td]:px-3" onClick={() => setSelected(task)}>
                         <td className="py-2 pr-3">
                           <div className="font-medium">{task.title}</div>
                           <div className="text-brand-muted truncate max-w-[280px]">{task.material_name}</div>
@@ -486,12 +501,12 @@ export default function PortalTaskWorkspace({
                           <span className={`text-[10px] px-1.5 py-0.5 rounded ${PRIORITY_BADGE[task.priority] || ""}`}>{t(task.priority)}</span>
                         </td>
                         <td className="py-2 pr-3">
-                          <div>{task.supplier_name || "—"}</div>
-                          <div className="text-brand-muted">{task.supplier_po_no || ""}</div>
+                          {internal && <div>{task.supplier_name || "—"}</div>}
+                          <div className={internal ? "text-brand-muted" : ""}>{task.supplier_po_no || (internal ? "" : "—")}</div>
                         </td>
                         {internal && <td className="py-2 pr-3">{task.assigned_to || "—"}</td>}
                         {internal && <td className="py-2 pr-3">{task.assigned_by || "—"}</td>}
-                        <td className={`py-2 pr-3 whitespace-nowrap ${isOverdue(task) ? "text-rose-600 font-semibold" : ""}`}>
+                        <td className={`py-2 pr-3 whitespace-nowrap ${isOverdue(task) ? "font-semibold text-signal-red" : ""}`}>
                           {fmtDate(task.due_date, lang)}
                         </td>
                       </tr>
@@ -570,10 +585,12 @@ export default function PortalTaskWorkspace({
 function PortalTaskCard({
   task,
   showAssignee,
+  showSupplier = true,
   onOpen,
 }: {
   task: CommunicationTask;
   showAssignee: boolean;
+  showSupplier?: boolean;
   onOpen: () => void;
 }) {
   const { t, lang } = useT();
@@ -583,36 +600,40 @@ function PortalTaskCard({
     <button
       type="button"
       onClick={onOpen}
-      className="w-full rounded-lg border border-brand-border bg-card p-2.5 text-left shadow-sm transition hover:border-brand-border hover:shadow-md"
+      className="w-full rounded-xl bg-card p-3 text-left shadow-card ring-1 ring-brand-border/70 transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-float active:scale-[0.98]"
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="text-sm font-medium leading-snug line-clamp-2">{task.title}</span>
-        <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${PRIORITY_BADGE[task.priority] || ""}`}>
+        <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-brand-dark">{task.title}</span>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${PRIORITY_BADGE[task.priority] || ""}`}>
           {t(task.priority)}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
-        <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
           {t(task.task_source || "SUPPLIER")}
         </span>
-        <span className="inline-flex items-center gap-1 text-[10px] text-brand-muted">
+        <span className="inline-flex items-center gap-1 text-[11px] text-brand-muted">
           <span className={`h-2 w-2 rounded-full ${signalDot(task.signal)}`} /> {task.signal}
         </span>
         {(task.escalation_level ?? 0) > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[10px] text-rose-700 bg-rose-50 px-1 rounded">
+          <span className="inline-flex items-center gap-0.5 rounded-full bg-ink px-1.5 py-0.5 text-[11px] text-white">
             <Flame size={10} /> L{task.escalation_level}
           </span>
         )}
       </div>
-      {(task.supplier_name || task.supplier_po_no) && (
-        <div className="text-[11px] text-brand-muted mt-1.5 truncate">
-          {task.supplier_name || "—"}
-          {task.supplier_po_no ? ` · ${task.supplier_po_no}` : ""}
-        </div>
+      {showSupplier ? (
+        (task.supplier_name || task.supplier_po_no) && (
+          <div className="mt-2 truncate text-[13px] text-brand-muted">
+            {task.supplier_name || "—"}
+            {task.supplier_po_no ? ` · ${task.supplier_po_no}` : ""}
+          </div>
+        )
+      ) : (
+        task.supplier_po_no && <div className="mt-2 truncate text-[13px] text-brand-muted">{t("PO {po}", { po: task.supplier_po_no })}</div>
       )}
-      {task.material_name && <div className="text-[11px] text-brand-muted truncate">{task.material_name}</div>}
-      <div className="flex items-center justify-between mt-2 text-[11px] text-brand-muted">
-        <span className={overdue ? "text-rose-600 font-semibold" : ""}>
+      {task.material_name && <div className="truncate text-[13px] text-brand-muted">{task.material_name}</div>}
+      <div className="mt-2.5 flex items-center justify-between border-t border-brand-border/70 pt-2 text-xs text-brand-muted">
+        <span className={overdue ? "font-semibold text-signal-red" : ""}>
           {overdue ? t("Overdue") : t("Due")} {fmtDate(task.due_date, lang)}
         </span>
         <span className="flex items-center gap-2">
@@ -646,6 +667,7 @@ function PortalTaskHeader({
   scopeLabel,
   view,
   setView,
+  readOnly,
   canCreate,
   exportMineUrl,
   onCreate,
@@ -653,8 +675,9 @@ function PortalTaskHeader({
   busy,
 }: {
   scopeLabel: string;
-  view: "kanban" | "table";
-  setView: (v: "kanban" | "table") => void;
+  view: TaskView;
+  setView: (v: TaskView) => void;
+  readOnly: boolean;
   canCreate: boolean;
   exportMineUrl?: string;
   onCreate: () => void;
@@ -662,34 +685,43 @@ function PortalTaskHeader({
   busy: boolean;
 }) {
   const { t } = useT();
+  // The supplier also gets the agenda (default): tasks grouped by urgency.
+  const views: { key: TaskView; label: string }[] = [
+    ...(readOnly ? [{ key: "agenda" as const, label: "Agenda" }] : []),
+    { key: "kanban", label: "Kanban" },
+    { key: "table", label: "Table" },
+  ];
+  const at = Math.max(0, views.findIndex((v) => v.key === view));
   return (
     <div className="page-header">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="icon-tile bg-red-50 text-signal-red">
-          <ListChecks size={17} />
-        </span>
-        <div className="min-w-0">
-          <h1 className="page-title truncate">{t(scopeLabel)}</h1>
-          <p className="page-subtitle">{t("Track work in kanban or table view.")}</p>
-        </div>
+      <div className="min-w-0">
+        <h1 className="page-title min-w-0 truncate">{t(scopeLabel)}</h1>
+        {readOnly && (
+          <p className="page-subtitle">{t("What your buyer is tracking with you. Reply on the PO page to move a task forward.")}</p>
+        )}
       </div>
       <div className="page-actions">
         <LanguageToggle />
-        <div className="inline-flex border border-brand-border rounded-md overflow-hidden text-xs">
-          <button
-            type="button"
-            onClick={() => setView("kanban")}
-            className={`px-3 py-1.5 ${view === "kanban" ? "bg-ink text-white" : "bg-card text-brand-dark"}`}
-          >
-            {t("Kanban")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setView("table")}
-            className={`px-3 py-1.5 ${view === "table" ? "bg-ink text-white" : "bg-card text-brand-dark"}`}
-          >
-            {t("Table")}
-          </button>
+        <div
+          className="relative grid rounded-[10px] bg-subtle p-1 text-[13px] font-semibold"
+          style={{ gridTemplateColumns: `repeat(${views.length}, minmax(0, 1fr))` }}
+        >
+          <span
+            aria-hidden
+            className="absolute inset-y-1 left-1 rounded-lg bg-card shadow-sm transition-transform duration-500 ease-spring"
+            style={{ width: `calc(${100 / views.length}% - ${8 / views.length}px)`, transform: `translateX(${at * 100}%)` }}
+          />
+          {views.map((v) => (
+            <button
+              key={v.key}
+              type="button"
+              onClick={() => setView(v.key)}
+              aria-pressed={view === v.key}
+              className={`relative z-10 rounded-lg px-3.5 py-1.5 ${view === v.key ? "text-brand-dark" : "text-brand-muted hover:text-brand-dark"}`}
+            >
+              {t(v.label)}
+            </button>
+          ))}
         </div>
         {exportMineUrl && (
           <ExportButton
@@ -699,12 +731,19 @@ function PortalTaskHeader({
           />
         )}
         {canCreate && (
-          <button type="button" onClick={onCreate} className="btn-dark text-xs">
-            <Plus size={13} /> {t("Create Task")}
+          <button type="button" onClick={onCreate} className="btn-primary">
+            <Plus size={15} /> {t("Create Task")}
           </button>
         )}
-        <button type="button" onClick={onRefresh} disabled={busy} className="btn-outline text-xs">
-          <RefreshCcw size={13} className={busy ? "animate-spin" : ""} /> {t("Refresh")}
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={busy}
+          aria-label={t("Refresh")}
+          title={t("Refresh")}
+          className="grid h-10 w-10 place-items-center rounded-full text-brand-muted hover:bg-subtle hover:text-brand-dark active:scale-[0.97] disabled:opacity-50"
+        >
+          <RefreshCcw size={17} className={busy ? "animate-spin" : ""} />
         </button>
       </div>
     </div>
@@ -815,11 +854,11 @@ function PortalTaskDrawer({
 
   return (
     // Edit modal: closes via X / Escape only, never on a backdrop click.
-    <div className="modal-overlay fixed inset-0 z-50 grid place-items-center p-2 sm:p-4 bg-black/50">
+    <div className="modal-overlay fixed inset-0 z-50 grid place-items-center bg-black/40 p-2 backdrop-blur-[2px] sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
-        className="modal-panel relative w-full max-w-6xl h-[94vh] bg-card rounded-xl shadow-2xl flex flex-col overflow-hidden"
+        className="modal-panel relative flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-card shadow-2xl"
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-brand-border flex items-start justify-between gap-3">
@@ -843,9 +882,9 @@ function PortalTaskDrawer({
                 </span>
               )}
             </div>
-            <h2 className="text-xl font-semibold text-brand-dark leading-snug">{task.title}</h2>
+            <h2 className="mt-0.5 font-display text-2xl font-semibold leading-tight tracking-[-0.015em] text-brand-dark">{task.title}</h2>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded hover:bg-subtle text-brand-muted" aria-label={t("Close")}>
+          <button onClick={onClose} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-brand-muted hover:bg-subtle active:scale-[0.97]" aria-label={t("Close")}>
             <X size={18} />
           </button>
         </div>
@@ -1198,6 +1237,193 @@ function PortalTaskCreateForm({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ─── Supplier mode: summary strip + agenda ──────────────────────────────────
+function dayDiff(iso?: string | null): number | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((d.getTime() - today.getTime()) / 86400000);
+}
+
+/** Four figures that matter to a supplier, each a shortcut to its filter. */
+function SupplierTaskSummary({
+  tasks,
+  dashboard,
+  onPick,
+}: {
+  tasks: CommunicationTask[];
+  dashboard: PortalTaskDashboard | null;
+  onPick: (f: QuickFilter) => void;
+}) {
+  const { t } = useT();
+  const open = tasks.filter((x) => x.status !== "DONE");
+  const waiting = open.filter((x) => x.status === "WAITING_SUPPLIER").length;
+  const overdue = dashboard?.overdue ?? open.filter(isOverdue).length;
+  const today = dashboard?.due_today ?? open.filter((x) => dayDiff(x.due_date) === 0).length;
+  const done = tasks.length - open.length;
+  const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+  const cell = "flex min-w-0 flex-col items-start bg-card px-4 py-3 text-left";
+  return (
+    <section aria-label={t("Task summary")} className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-brand-border bg-brand-border lg:grid-cols-4">
+      <button type="button" onClick={() => onPick("overdue")} className={`${cell} transition-colors hover:bg-subtle/60`}>
+        <span className="flex items-center gap-1.5 text-[13px] text-brand-muted">
+          <span aria-hidden className="h-0 w-0 border-x-[5px] border-b-[8px] border-x-transparent border-b-signal-red" />
+          {t("Overdue")}
+        </span>
+        <span className={`kpi-num mt-0.5 text-[28px] ${overdue ? "text-signal-red" : ""}`}>{overdue}</span>
+      </button>
+      <div className={cell}>
+        <span className="text-[13px] text-brand-muted">{t("Waiting on you")}</span>
+        <span className={`kpi-num mt-0.5 text-[28px] ${waiting ? "text-signal-red" : ""}`}>{waiting}</span>
+      </div>
+      <button type="button" onClick={() => onPick("due_today")} className={`${cell} transition-colors hover:bg-subtle/60`}>
+        <span className="flex items-center gap-1.5 text-[13px] text-brand-muted">
+          <span aria-hidden className="h-2 w-2 rotate-45 rounded-[1px] bg-signal-yellow" />
+          {t("Due Today")}
+        </span>
+        <span className="kpi-num mt-0.5 text-[28px]">{today}</span>
+      </button>
+      <div className={cell}>
+        <span className="flex w-full items-baseline justify-between gap-2 text-[13px] text-brand-muted">
+          {t("Completed")}
+          <span className="tabular font-semibold text-brand-dark">{pct}%</span>
+        </span>
+        <span className="kpi-num mt-0.5 text-[28px]">
+          {done}
+          <span className="text-base font-medium text-brand-muted"> / {tasks.length}</span>
+        </span>
+        <span className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+          <span className="ck-growx block h-full rounded-full bg-signal-green" style={{ width: `${pct}%` }} />
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/** Tasks grouped by what to do first. Each task sits in its first matching group. */
+function TaskAgenda({
+  tasks,
+  columns,
+  onOpen,
+}: {
+  tasks: CommunicationTask[];
+  columns: Map<string, TaskBoardColumn>;
+  onOpen: (task: CommunicationTask) => void;
+}) {
+  const { t, lang } = useT();
+  const [showDone, setShowDone] = useState(false);
+
+  const groups = useMemo(() => {
+    const defs: { key: string; label: string; hint: string; hot?: boolean; items: CommunicationTask[] }[] = [
+      { key: "late", label: t("Overdue"), hint: t("Past the due date"), hot: true, items: [] },
+      { key: "wait", label: t("Waiting on you"), hint: t("The buyer needs your reply"), items: [] },
+      { key: "week", label: t("This week"), hint: t("Due in the next 7 days"), items: [] },
+      { key: "later", label: t("Later"), hint: t("Due later or no date"), items: [] },
+      { key: "done", label: t("Done"), hint: "", items: [] },
+    ];
+    const by = Object.fromEntries(defs.map((d) => [d.key, d]));
+    for (const task of tasks) {
+      const d = dayDiff(task.due_date);
+      if (task.status === "DONE") by.done.items.push(task);
+      else if (d != null && d < 0) by.late.items.push(task);
+      else if (task.status === "WAITING_SUPPLIER") by.wait.items.push(task);
+      else if (d != null && d <= 7) by.week.items.push(task);
+      else by.later.items.push(task);
+    }
+    const order = (a: CommunicationTask, b: CommunicationTask) =>
+      (dayDiff(a.due_date) ?? 99999) - (dayDiff(b.due_date) ?? 99999);
+    for (const g of defs) g.items.sort(order);
+    return defs;
+  }, [tasks, t]);
+
+  const due = (task: CommunicationTask) => {
+    const d = dayDiff(task.due_date);
+    if (task.status === "DONE" || d == null) return fmtDate(task.due_date, lang);
+    if (d < 0) return t(d === -1 ? "{n} day overdue" : "{n} days overdue", { n: -d });
+    if (d === 0) return t("Due today");
+    return t(d === 1 ? "Due in {n} day" : "Due in {n} days", { n: d });
+  };
+
+  if (!tasks.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-brand-border bg-card px-6 py-12 text-center">
+        <div className="font-semibold text-brand-dark">{t("No tasks here")}</div>
+        <div className="mt-1 text-sm text-brand-muted">{t("When your buyer raises something for you, it shows up here.")}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => {
+        if (!g.items.length) return null;
+        const collapsed = g.key === "done" && !showDone;
+        return (
+          <section key={g.key} className="overflow-hidden rounded-xl border border-brand-border bg-card">
+            <header className="flex items-baseline justify-between gap-3 border-b border-brand-border px-4 py-2.5">
+              <span className="flex items-baseline gap-2">
+                <span className={`font-semibold ${g.hot ? "text-signal-red" : "text-brand-dark"}`}>{g.label}</span>
+                <span className="tabular text-sm text-brand-muted">{g.items.length}</span>
+              </span>
+              {g.key === "done" ? (
+                <button type="button" onClick={() => setShowDone((v) => !v)} className="text-sm font-semibold text-brand-muted hover:text-brand-dark">
+                  {showDone ? t("Hide") : t("Show")}
+                </button>
+              ) : (
+                <span className="hidden text-xs text-brand-muted sm:inline">{g.hint}</span>
+              )}
+            </header>
+            {!collapsed && (
+              <ul className="divide-y divide-brand-border">
+                {g.items.map((task) => {
+                  const col = columns.get(task.status);
+                  const d = dayDiff(task.due_date);
+                  const late = task.status !== "DONE" && d != null && d < 0;
+                  return (
+                    <li key={task.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpen(task)}
+                        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle/60 active:bg-subtle"
+                      >
+                        <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${signalDot(task.signal)}`} />
+                        <span className="min-w-0 flex-1">
+                          <span className={`block truncate font-semibold ${task.status === "DONE" ? "text-brand-muted line-through decoration-brand-border" : "text-brand-dark"}`}>
+                            {task.title}
+                          </span>
+                          <span className="block truncate text-[13px] text-brand-muted">
+                            {[task.supplier_po_no && t("PO {po}", { po: task.supplier_po_no }), task.material_name].filter(Boolean).join(", ") || "—"}
+                          </span>
+                        </span>
+                        <span className="hidden shrink-0 items-center gap-1.5 text-xs text-brand-muted md:inline-flex">
+                          <span className={`h-2 w-2 rounded-full ${columnDot(col?.color)}`} />
+                          {col ? t(col.label) : task.status}
+                        </span>
+                        {task.priority === "HIGH" && (
+                          <span className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold sm:inline ${PRIORITY_BADGE.HIGH}`}>{t("HIGH")}</span>
+                        )}
+                        {task.comments_count > 0 && (
+                          <span className="hidden shrink-0 items-center gap-0.5 text-xs text-brand-muted sm:inline-flex">
+                            <MessageSquare size={12} /> {task.comments_count}
+                          </span>
+                        )}
+                        <span className={`w-28 shrink-0 text-right text-xs ${late ? "font-semibold text-signal-red" : "text-brand-muted"}`}>{due(task)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

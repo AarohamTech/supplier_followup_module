@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Save, Send, X } from "lucide-react";
+import { Save, Send, X } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { SUPPORTED_COURIERS, TRANSPORT_MODES } from "@/lib/asn";

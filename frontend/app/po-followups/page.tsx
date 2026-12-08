@@ -1,4 +1,4 @@
-import { FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet } from "@/components/icons";
 
 import DownloadPoButton from "@/components/procurement/DownloadPoButton";
 import FiltersBar from "@/components/procurement/FiltersBar";
