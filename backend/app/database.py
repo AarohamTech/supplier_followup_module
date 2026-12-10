@@ -27,6 +27,12 @@ if settings.DB_USE_NULLPOOL and not _is_sqlite:
 engine = create_engine(settings.DATABASE_URL, **_engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
+# Optional Hub cache: every committed write bumps the cache version (no-op when
+# HUB_CACHE_ENABLED is false).
+from .services.hub_cache import install_write_tracking  # noqa: E402
+
+install_write_tracking(engine)
+
 
 class Base(DeclarativeBase):
     pass

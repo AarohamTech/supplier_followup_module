@@ -597,6 +597,23 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     [hub],
   );
 
+  // Clear `n` unread replies from the selected supplier's row locally, instead
+  // of re-fetching the whole supplier list (the slowest Hub call) after every
+  // thread open. The next full refresh brings the exact server numbers.
+  const dropSupplierUnread = useCallback(
+    (n: number) => {
+      if (!n || n <= 0) return;
+      setSupplierList((list) =>
+        list.map((s) =>
+          s.supplier_name === selectedSupplierName && s.supplier_id === selectedSupplierId
+            ? { ...s, unread_inbound: Math.max(0, (s.unread_inbound || 0) - n) }
+            : s,
+        ),
+      );
+    },
+    [selectedSupplierName, selectedSupplierId],
+  );
+
   const loadOtherMails = useCallback(
     async (supplierName: string | null, supplierId: number | null) => {
       if (!supplierName && supplierId == null) {
@@ -632,12 +649,15 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       };
       try {
         setThread(await hub.thread(params));
-        // Clear the unread badge for this non-PO thread, then refresh the list
-        // + supplier rail so the counters update.
+        // Clear the unread badge for this non-PO thread (only when it has
+        // unread replies), refresh the thread list and the supplier's badge.
+        const unreadHere = om.unread_inbound || 0;
         try {
           await hub.markThreadRead(params);
-          await loadOtherMails(selectedSupplierName, selectedSupplierId);
-          setSupplierList(await hub.suppliers());
+          if (unreadHere > 0) {
+            await loadOtherMails(selectedSupplierName, selectedSupplierId);
+            dropSupplierUnread(unreadHere);
+          }
         } catch {
           /* non-fatal */
         }
@@ -645,7 +665,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         /* non-fatal */
       }
     },
-    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, loadOtherMails],
+    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, loadOtherMails, dropSupplierUnread],
   );
 
   // ── Select supplier ──
@@ -698,21 +718,19 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         ]);
         // Clear WhatsApp-style unread badge for this PO and refresh the PO list
         // so the counter disappears in the sidebar.
+        const unreadHere =
+          poList.find((p) => p.procurement_record_id === procurementRecordId)?.unread_inbound ?? 0;
         if (supplierPoNo) {
           try {
             await hub.markThreadRead({
               supplier_po_no: supplierPoNo,
               procurement_record_id: procurementRecordId,
             });
-            if (selectedSupplierName) {
+            if (unreadHere > 0 && selectedSupplierName) {
               await loadPos(selectedSupplierName, selectedSupplierId);
             }
-            // Refresh the supplier list so its unread dot/badge clears too.
-            try {
-              setSupplierList(await hub.suppliers());
-            } catch {
-              /* non-fatal */
-            }
+            // Clear the supplier's unread dot/badge too (locally, no full reload).
+            dropSupplierUnread(unreadHere);
           } catch {
             /* non-fatal */
           }
@@ -728,6 +746,8 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       selectedSupplierName,
       selectedSupplierId,
       hub,
+      poList,
+      dropSupplierUnread,
     ],
   );
 
@@ -736,8 +756,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     setLoading(true);
     setError(null);
     try {
-      await loadKpis();
-      const suppliers = await hub.suppliers();
+      const [, suppliers] = await Promise.all([loadKpis(), hub.suppliers()]);
       setSupplierList(suppliers);
       if (suppliers.length > 0) {
         const first = suppliers[0];

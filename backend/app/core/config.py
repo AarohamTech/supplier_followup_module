@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # Run create_all / schema-evolve / seed on startup. Disable on serverless
     # (run it once out-of-band) so cold starts stay fast and don't hammer the DB.
     RUN_STARTUP_INIT: bool = Field(default=True)
+    # Optional Redis cache for the Communication Hub supplier / PO lists
+    # (app/services/hub_cache.py). Off by default; when on but Redis is down,
+    # the Hub falls back to the database automatically.
+    HUB_CACHE_ENABLED: bool = Field(default=False)
+    REDIS_URL: str = Field(default="")
+    HUB_CACHE_TTL_SECONDS: int = Field(default=60)
     CORS_ORIGINS: list[str] = Field(...)
     # Public base URL of the frontend (used in emails: sign-in links + hosted
     # logo + commitment form link). Defaults to the deployed app; override in
