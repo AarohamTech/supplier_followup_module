@@ -1,7 +1,8 @@
 """PO release approvals: release a new CRM PO to the supplier, or hold it.
 
-Staff (``/api/po-approvals``): admins see every PO; other staff only POs they own
-or suppliers assigned to them (StaffScope). Employee portal
+Staff (``/api/po-approvals``): admins see every PO; other staff see only POs
+they own (owner_emp_code == their emp_code), not POs of suppliers merely
+assigned to them. Employee portal
 (``/api/eportal/po-approvals``): only POs whose owner_emp_code is the employee's.
 """
 from __future__ import annotations
@@ -44,6 +45,7 @@ class PoReleaseGroup(BaseModel):
     supplier_po_nos: list[str] = []
     customer_name: Optional[str] = None
     owner_emp_code: Optional[str] = None
+    created_by: Optional[str] = None
     po_date: Optional[date] = None
     earliest_need: Optional[date] = None
     value: Optional[float] = None
@@ -114,7 +116,8 @@ def _hold(db: Session, body: PoHoldIn, user: User, conds: list[Any]) -> PoReleas
 def _staff_conds(user: User, scope, mine: bool = False) -> list[Any]:
     conds: list[Any] = []
     if scope is not None:
-        conds.append(scope.record_clause(R))
+        # Non-admin: strictly their own POs, whatever suppliers are assigned to them.
+        mine = True
     if mine:
         conds.append(R.owner_emp_code == (user.emp_code or "\0"))
     return conds

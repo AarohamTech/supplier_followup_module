@@ -1841,6 +1841,7 @@ export interface PoReleaseGroup {
   supplier_po_nos: string[];
   customer_name?: string | null;
   owner_emp_code?: string | null;
+  created_by?: string | null;
   po_date?: string | null;
   earliest_need?: string | null;
   value?: number | null;

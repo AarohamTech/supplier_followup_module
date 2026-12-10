@@ -203,6 +203,23 @@ def _group_out(key: str, lines: list[ProcurementRecord]) -> dict[str, Any]:
     }
 
 
+def _attach_created_by(db: Session, items: list[dict[str, Any]]) -> None:
+    """``created_by``: the name of the employee who owns (created) the PO in the
+    CRM, resolved from owner_emp_code; falls back to the code itself."""
+    codes = {g["owner_emp_code"] for g in items if g["owner_emp_code"]}
+    names: dict[str, str] = {}
+    if codes:
+        for code, full_name, username, email in db.execute(
+            select(User.emp_code, User.full_name, User.username, User.email).where(User.emp_code.in_(codes))
+        ).all():
+            # Several accounts can share an emp_code; prefer one with a real name.
+            if full_name or code not in names:
+                names[code] = full_name or username or email
+    for g in items:
+        code = g["owner_emp_code"]
+        g["created_by"] = names.get(code, code) if code else None
+
+
 def list_groups(db: Session, scope_conds: Iterable[Any], *, status: str, search: str | None,
                 limit: int = 300) -> dict[str, Any]:
     """CRM-approved, open lines in the gate, grouped by vendor PO."""
@@ -219,6 +236,7 @@ def list_groups(db: Session, scope_conds: Iterable[Any], *, status: str, search:
         if po_ref(r):
             groups[group_key(r)].append(r)
     items = [_group_out(k, v) for k, v in groups.items()]
+    _attach_created_by(db, items)
     counts = {s: 0 for s in STATUSES}
     for g in items:
         counts[g["status"]] += 1

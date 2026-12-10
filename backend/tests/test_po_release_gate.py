@@ -155,6 +155,29 @@ class PoReleaseGateTests(unittest.TestCase):
             pos = {p["supplier_po_no"] for p in hub._pos_for_supplier(db, s.id, ACME)}
             self.assertEqual(pos, {"006"})
 
+    def test_staff_list_shows_only_own_pos_with_created_by(self):
+        from app.models.supplier_assignment import SupplierAssignment
+        from app.services import staff_scope
+
+        with _temp_db() as db:
+            s, _sup, _emp, _other = _setup(db)
+            mgr = user_service.create_user(db, email="mgr@x.com", password="x" * 8, role=Role.MANAGER,
+                                           emp_code="EMP1", full_name="Ravi Kumar")
+            admin = user_service.create_user(db, email="admin@x.com", password="x" * 8, role=Role.ADMIN)
+            # ACME is assigned to the manager, yet EMP2's PO must not show for them.
+            db.add(SupplierAssignment(supplier_id=s.id, user_id=mgr.id))
+            db.commit()
+            _line(db, "101", "Bolt", release="PENDING", owner="EMP1")
+            _line(db, "102", "Nut", release="PENDING", owner="EMP2")
+
+            def refs(user):
+                res = pa.staff_list(status="PENDING", mine=False, search=None, db=db, user=user,
+                                    scope=staff_scope.for_user(db, user))
+                return {g.po_ref: g.created_by for g in res.items}
+
+            self.assertEqual(refs(mgr), {"101": "Ravi Kumar"})
+            self.assertEqual(refs(admin), {"101": "Ravi Kumar", "102": "emp2@x.com"})
+
 
 if __name__ == "__main__":
     unittest.main()

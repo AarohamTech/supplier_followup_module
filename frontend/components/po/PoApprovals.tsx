@@ -8,6 +8,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ChevronRight, Loader2, Pause, RefreshCcw, Search } from "@/components/icons";
 
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { PoReleaseGroup, PoReleaseStatus } from "@/lib/types";
 
 type Scope = "staff" | "employee";
@@ -57,6 +58,9 @@ function NeedCell({ date }: { date?: string | null }) {
 }
 
 export default function PoApprovals({ scope }: { scope: Scope }) {
+  const { hasRole } = useAuth();
+  // Non-admin staff only ever get their own POs from the API, so the toggle is admin-only.
+  const isAdmin = scope === "staff" && hasRole("admin");
   const [tab, setTab] = useState<PoReleaseStatus>("PENDING");
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState("");
@@ -143,7 +147,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
   };
 
   const toggleOpen = (key: string) => setOpen((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
-  const cols = decidable ? 8 : 7;
+  const cols = decidable ? 9 : 8;
 
   return (
     <div className="space-y-5">
@@ -192,7 +196,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
             );
           })}
         </div>
-        {scope === "staff" && (
+        {isAdmin && (
           <label className="inline-flex h-9 cursor-pointer select-none items-center gap-2 rounded-lg px-2 text-sm text-brand-dark">
             <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} className="h-4 w-4 accent-[rgb(var(--signal-red))]" />
             My POs only
@@ -246,6 +250,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
               )}
               <th className="px-3 py-2.5">PO and supplier</th>
               <th className="px-3 py-2.5">Customer</th>
+              <th className="px-3 py-2.5">PO created by</th>
               <th className="px-3 py-2.5 text-right">Lines</th>
               <th className="px-3 py-2.5 text-right">Value</th>
               <th className="px-3 py-2.5">First need date</th>
@@ -312,6 +317,18 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                           {g.customer_name || <span className="text-brand-muted">–</span>}
                         </span>
                       </td>
+                      <td className="max-w-[180px] px-3 py-3">
+                        {g.created_by ? (
+                          <>
+                            <span className="block truncate text-brand-dark" title={g.created_by}>{g.created_by}</span>
+                            {g.owner_emp_code && g.owner_emp_code !== g.created_by && (
+                              <span className="block text-xs text-brand-muted">{g.owner_emp_code}</span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-brand-muted">–</span>
+                        )}
+                      </td>
                       <td className="tabular px-3 py-3 text-right text-brand-dark">{g.lines.length}</td>
                       <td className="tabular whitespace-nowrap px-3 py-3 text-right font-semibold text-brand-dark">{money(g.value)}</td>
                       <td className="px-3 py-3">
@@ -319,7 +336,6 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-brand-muted">
                         {fmt(tab === "PENDING" ? g.requested_at : g.po_date)}
-                        {g.owner_emp_code && <div className="text-xs">Owner {g.owner_emp_code}</div>}
                       </td>
                       <td className="px-3 py-3 text-right">
                         {decidable ? (
