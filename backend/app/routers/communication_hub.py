@@ -55,6 +55,7 @@ from ..services import po_followup_mail_service
 from ..services import task_board_service
 from ..services import task_visibility as task_vis
 from ..services import po_followup_service
+from ..services import hub_cache
 from ..services.po_open_lines import open_line_clause, open_lines
 from ..services.reply_table_parser import parse_reply_table
 from ..services.staff_scope import StaffScope, get_staff_scope
@@ -505,6 +506,18 @@ def list_suppliers(
     # Plain default (not Query(...)) so direct Python calls get False too.
     include_idle: bool = False,
 ) -> list[dict[str, Any]]:
+    """Supplier list (optionally served from the Redis Hub cache)."""
+    return hub_cache.cached(
+        "staff-suppliers", hub_cache.scope_key(staff), {"idle": include_idle},
+        lambda: _list_suppliers_uncached(db, staff, include_idle),
+    )
+
+
+def _list_suppliers_uncached(
+    db: Session,
+    staff: Optional[StaffScope] = None,
+    include_idle: bool = False,
+) -> list[dict[str, Any]]:
     """
     Live supplier list from supplier_master enriched with PO / mail / task aggregates.
     Also surfaces procurement_records suppliers not yet in master.
@@ -544,11 +557,12 @@ def list_suppliers(
         }
     )
 
-    result: list[dict[str, Any]] = []
-    for m in masters:
-        result.append(_build_supplier_entry(db, m.id, m.supplier_name, staff))
-    for name in extra_names:
-        result.append(_build_supplier_entry(db, None, name, staff))
+    # All rows in one pass of grouped queries (was ~7 queries per supplier).
+    result = _build_supplier_entries(
+        db,
+        [(m.id, m.supplier_name) for m in masters] + [(None, name) for name in extra_names],
+        staff,
+    )
 
     result.sort(
         key=lambda s: (
@@ -558,6 +572,150 @@ def list_suppliers(
         )
     )
     return result
+
+
+def _build_supplier_entries(
+    db: Session,
+    entries: list[tuple[Optional[int], str]],
+    staff: Optional[StaffScope] = None,
+) -> list[dict[str, Any]]:
+    """Batched :func:`_build_supplier_entry` for many suppliers.
+
+    Same rows, same rules, but each aggregate is one grouped query over all the
+    suppliers instead of one query per supplier (the per-supplier loop cost ~7
+    round trips each, ~2,100 for 300 suppliers). Rows are matched on
+    UPPER(stored name) == stripped upper name, exactly like the single version.
+    """
+    if not entries:
+        return []
+    uppers = sorted({name.strip().upper() for _sid, name in entries})
+    ids = sorted({sid for sid, _name in entries if sid})
+
+    rec_scope = [staff.record_clause(ProcurementRecord)] if staff is not None else []
+    mail_scope = (
+        [staff.pair_clause(MailHistory.supplier_name, MailHistory.supplier_po_no)]
+        if staff is not None
+        else []
+    )
+    msg_scope = [_message_scope_clause(staff)] if staff is not None else []
+
+    # Open, supplier-visible PO lines: count + signals per supplier.
+    rec_upper = func.upper(ProcurementRecord.supplier_name)
+    po_count: dict[str, int] = {}
+    po_signals: dict[str, list[str]] = {}
+    for u, sig, n in db.execute(
+        select(rec_upper, ProcurementRecord.signal, func.count(ProcurementRecord.id))
+        .where(rec_upper.in_(uppers), open_line_clause(), supplier_visible_clause(), *rec_scope)
+        .group_by(rec_upper, ProcurementRecord.signal)
+    ).all():
+        po_count[u] = po_count.get(u, 0) + int(n)
+        po_signals.setdefault(u, []).append(_norm_signal(sig))
+
+    # Mail counts, drafts and the latest mail per supplier.
+    mail_upper = func.upper(MailHistory.supplier_name)
+    mail_where = [mail_upper.in_(uppers), *mail_scope]
+    mail_stats: dict[str, tuple[int, int, Any]] = {}
+    for u, total, drafts, last_at in db.execute(
+        select(
+            mail_upper,
+            func.count(MailHistory.id),
+            func.count(MailHistory.id).filter(MailHistory.sent_status == "DRAFT"),
+            func.max(MailHistory.created_at),
+        )
+        .where(*mail_where)
+        .group_by(mail_upper)
+    ).all():
+        mail_stats[u] = (int(total or 0), int(drafts or 0), last_at)
+    latest_subject: dict[str, str] = {}
+    want = {(u, s[2]) for u, s in mail_stats.items() if s[2] is not None}
+    if want:
+        for u, subj, at in db.execute(
+            select(mail_upper, MailHistory.subject, MailHistory.created_at)
+            .where(*mail_where, MailHistory.created_at.in_(sorted({at for _u, at in want})))
+        ).all():
+            if (u, at) in want and u not in latest_subject:
+                latest_subject[u] = subj
+
+    # Open tasks per supplier (by name, as before).
+    task_upper = func.upper(CommunicationTask.supplier_name)
+    open_tasks: dict[str, int] = dict(
+        (u, int(n))
+        for u, n in db.execute(
+            select(task_upper, func.count(CommunicationTask.id))
+            .where(task_upper.in_(uppers), CommunicationTask.status != "DONE")
+            .group_by(task_upper)
+        ).all()
+    )
+
+    # Incoming messages matched by name OR supplier id: count per (name, id)
+    # group, then add up the groups that match each supplier (no double count —
+    # each group is a distinct set of rows).
+    msg_upper = func.upper(CommunicationMessage.supplier_name)
+    owner = or_(msg_upper.in_(uppers), CommunicationMessage.supplier_id.in_(ids)) if ids else msg_upper.in_(uppers)
+
+    def _grouped(*conds: Any) -> list[tuple[Optional[str], Optional[int], int]]:
+        return [
+            (u, sid, int(n))
+            for u, sid, n in db.execute(
+                select(msg_upper, CommunicationMessage.supplier_id, func.count(CommunicationMessage.id))
+                .where(CommunicationMessage.direction == "INCOMING", owner, *conds)
+                .group_by(msg_upper, CommunicationMessage.supplier_id)
+            ).all()
+        ]
+
+    unread_groups = _grouped(CommunicationMessage.read_at.is_(None), *msg_scope)
+    non_po_groups = _grouped(CommunicationMessage.supplier_po_no.is_(None))
+
+    def _sum_for(groups: list[tuple[Optional[str], Optional[int], int]], upper: str, sid: Optional[int]) -> int:
+        return sum(n for u, gsid, n in groups if u == upper or (sid and gsid == sid))
+
+    mapped: set[int] = set()
+    if ids:
+        mapped = set(
+            db.scalars(
+                select(SupplierEmail.supplier_id).where(
+                    SupplierEmail.supplier_id.in_(ids), SupplierEmail.is_active.is_(True)
+                )
+            ).all()
+        )
+
+    # Suppliers with no open line take their signal from their mail types.
+    need_types = [u for u in uppers if not po_signals.get(u)]
+    mail_types: dict[str, list[str]] = {}
+    if need_types:
+        for u, mt in db.execute(
+            select(mail_upper, MailHistory.mail_type)
+            .where(mail_upper.in_(need_types), *mail_scope)
+            .distinct()
+        ).all():
+            mail_types.setdefault(u, []).append(mt)
+
+    out: list[dict[str, Any]] = []
+    for supplier_id, supplier_name in entries:
+        upper = supplier_name.strip().upper()
+        total, drafts, last_at = mail_stats.get(upper, (0, 0, None))
+        sigs = po_signals.get(upper) or []
+        if sigs:
+            highest = _worst_signal(sigs)
+        else:
+            mail_signals = [_signal_from_mail_type(t) for t in mail_types.get(upper, [])]
+            highest = _worst_signal(mail_signals) if mail_signals else "GREEN"
+        out.append({
+            "supplier_id": supplier_id,
+            "supplier_name": supplier_name,
+            "last_subject": latest_subject.get(upper) if last_at else None,
+            "last_activity_at": last_at.isoformat() if last_at else None,
+            "open_po_count": po_count.get(upper, 0),
+            "mail_count": total,
+            "draft_mail_count": drafts,
+            "task_count": open_tasks.get(upper, 0),
+            "unread_inbound": _sum_for(unread_groups, upper, supplier_id),
+            "non_po_count": _sum_for(non_po_groups, upper, supplier_id),
+            "highest_signal": highest,
+            "health_score": _HEALTH.get(highest, 65),
+            "mapping_status": "OK" if supplier_id and supplier_id in mapped else "NO_EMAIL",
+        })
+    return out
 
 
 def _build_supplier_entry(
@@ -687,7 +845,16 @@ def supplier_pos_by_id(
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
 ) -> list[dict[str, Any]]:
-    """POs for a supplier identified by supplier_master.id."""
+    """POs for a supplier identified by supplier_master.id (Hub-cached)."""
+    return hub_cache.cached(
+        "staff-pos-id", hub_cache.scope_key(staff), {"id": supplier_id},
+        lambda: _supplier_pos_by_id_uncached(supplier_id, db, staff),
+    )
+
+
+def _supplier_pos_by_id_uncached(
+    supplier_id: int, db: Session, staff: Optional[StaffScope]
+) -> list[dict[str, Any]]:
     supplier = db.get(SupplierMaster, supplier_id)
     if not supplier:
         raise HTTPException(404, "Supplier not found")
@@ -699,6 +866,16 @@ def pos_by_supplier_name(
     supplier_name: str = Query(...),
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
+) -> list[dict[str, Any]]:
+    """POs for a supplier identified by name (Hub-cached)."""
+    return hub_cache.cached(
+        "staff-pos-name", hub_cache.scope_key(staff), {"name": supplier_name},
+        lambda: _pos_by_supplier_name_uncached(supplier_name, db, staff),
+    )
+
+
+def _pos_by_supplier_name_uncached(
+    supplier_name: str, db: Session, staff: Optional[StaffScope]
 ) -> list[dict[str, Any]]:
     """POs for a supplier identified by name (fallback for suppliers without master entry)."""
     master = db.scalar(
@@ -755,6 +932,55 @@ def _pos_for_supplier(
 
     acks = po_ack_service.acks_for_supplier(db, supplier_name)
 
+    # Prefetch everything the threads need in a handful of queries instead of
+    # ~8 per vendor-PO thread (commitments/supplier meta, mails, tasks, inbound
+    # messages). Per-thread numbers are then summed in memory using the same
+    # membership rule as _msg_group_clause.
+    ctx = po_followup_service.build_bulk_group_context(db, records)
+    all_ids = [r.id for r in records]
+    all_counters_sup = sorted({r.supplier_po_no for r in records if r.supplier_po_no})
+    mail_by_rec: dict[int, tuple[int, Any]] = {}
+    task_by_rec: dict[int, int] = {}
+    inbound: list[tuple[Optional[int], Optional[str], Any, Any]] = []
+    if all_ids:
+        for rid, n, last_at in db.execute(
+            select(MailHistory.procurement_record_id, func.count(MailHistory.id), func.max(MailHistory.created_at))
+            .where(MailHistory.procurement_record_id.in_(all_ids))
+            .group_by(MailHistory.procurement_record_id)
+        ).all():
+            mail_by_rec[rid] = (int(n), last_at)
+        for rid, n in db.execute(
+            select(CommunicationTask.procurement_record_id, func.count(CommunicationTask.id))
+            .where(CommunicationTask.procurement_record_id.in_(all_ids), CommunicationTask.status != "DONE")
+            .group_by(CommunicationTask.procurement_record_id)
+        ).all():
+            task_by_rec[rid] = int(n)
+    if all_ids or all_counters_sup:
+        inbound = [
+            (rid, po, read_at, created_at)
+            for rid, po, read_at, created_at in db.execute(
+                select(
+                    CommunicationMessage.procurement_record_id,
+                    CommunicationMessage.supplier_po_no,
+                    CommunicationMessage.read_at,
+                    CommunicationMessage.created_at,
+                ).where(
+                    CommunicationMessage.direction == "INCOMING",
+                    _msg_group_clause(all_counters_sup, all_ids, supplier_name, supplier_id),
+                )
+            ).all()
+        ]
+
+    def _thread_msgs(counters: list[str], record_ids: list[int]):
+        """Inbound rows of one thread — same rule as _msg_group_clause (owner
+        filter for counter-only rows is already applied by the prefetch)."""
+        rids, ctrs = set(record_ids), set(counters)
+        return [
+            (read_at, created_at)
+            for rid, po, read_at, created_at in inbound
+            if (rid is not None and rid in rids) or (rid is None and po in ctrs)
+        ]
+
     result: list[dict[str, Any]] = []
     for _key, bucket_items in buckets.items():
         # Open lines only (po_open_lines). A fully closed PO thread is hidden,
@@ -764,58 +990,27 @@ def _pos_for_supplier(
         po_closed = not items
         if po_closed:
             all_counters = sorted({r.supplier_po_no for r in bucket_items if r.supplier_po_no})
-            unread_closed = db.execute(
-                select(func.count(CommunicationMessage.id)).where(
-                    CommunicationMessage.direction == "INCOMING",
-                    CommunicationMessage.read_at.is_(None),
-                    _msg_group_clause(
-                        all_counters, [r.id for r in bucket_items], supplier_name, supplier_id
-                    ),
-                )
-            ).scalar_one() or 0
+            unread_closed = sum(
+                1 for read_at, _c in _thread_msgs(all_counters, [r.id for r in bucket_items]) if read_at is None
+            )
             if not unread_closed:
                 continue
             items = list(bucket_items)
         po_no = items[0].supplier_po_no
         group = po_followup_service.build_po_group_payload(
-            db, items, supplier_name, po_no
+            db, items, supplier_name, po_no, ctx=ctx
         )
         record_ids = group["procurement_record_ids"]
         counters = group["supplier_po_nos"]
-        mail_count: int = db.execute(
-            select(func.count(MailHistory.id)).where(
-                MailHistory.procurement_record_id.in_(record_ids)
-            )
-        ).scalar_one() if record_ids else 0
-        open_task_count: int = db.execute(
-            select(func.count(CommunicationTask.id)).where(
-                CommunicationTask.procurement_record_id.in_(record_ids),
-                CommunicationTask.status != "DONE",
-            )
-        ).scalar_one() if record_ids else 0
+        mail_count = sum(mail_by_rec.get(rid, (0, None))[0] for rid in record_ids)
+        open_task_count = sum(task_by_rec.get(rid, 0) for rid in record_ids)
+        msgs = _thread_msgs(counters, record_ids)
         # Unread inbound supplier replies for this PO — WhatsApp-style badge.
-        unread_inbound: int = db.execute(
-            select(func.count(CommunicationMessage.id)).where(
-                CommunicationMessage.direction == "INCOMING",
-                CommunicationMessage.read_at.is_(None),
-                _msg_group_clause(counters, record_ids, supplier_name, supplier_id),
-            )
-        ).scalar_one() or 0
-        latest_mail = db.scalar(
-            select(MailHistory)
-            .where(MailHistory.procurement_record_id.in_(record_ids))
-            .order_by(MailHistory.created_at.desc())
-            .limit(1)
-        ) if record_ids else None
-        latest_inbound = db.scalar(
-            select(CommunicationMessage)
-            .where(
-                CommunicationMessage.direction == "INCOMING",
-                _msg_group_clause(counters, record_ids, supplier_name, supplier_id),
-            )
-            .order_by(CommunicationMessage.created_at.desc())
-            .limit(1)
-        )
+        unread_inbound = sum(1 for read_at, _c in msgs if read_at is None)
+        mail_times = [mail_by_rec[rid][1] for rid in record_ids if rid in mail_by_rec and mail_by_rec[rid][1]]
+        last_mail_at = max(mail_times) if mail_times else None
+        inbound_times = [c for _r, c in msgs if c is not None]
+        last_inbound_at = max(inbound_times) if inbound_times else None
         signal = _norm_signal(group["overall_signal"])
         result.append(
             {
@@ -840,12 +1035,8 @@ def _pos_for_supplier(
                 "mail_count": mail_count,
                 "task_count": open_task_count,
                 "unread_inbound": int(unread_inbound or 0),
-                "latest_inbound_at": latest_inbound.created_at.isoformat()
-                if latest_inbound
-                else None,
-                "last_activity_at": latest_mail.created_at.isoformat()
-                if latest_mail
-                else None,
+                "latest_inbound_at": last_inbound_at.isoformat() if last_inbound_at else None,
+                "last_activity_at": last_mail_at.isoformat() if last_mail_at else None,
                 # new PO-wise payload
                 "material_count": group["material_count"],
                 "materials": group["materials"],

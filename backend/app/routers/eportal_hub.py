@@ -40,6 +40,7 @@ from ..schemas.communication_task import (
 )
 from ..services import compose_service
 from ..services import po_followup_service
+from ..services import hub_cache
 from ..services.po_open_lines import open_line_clause, open_lines
 from ..services.po_visibility import supplier_visible_clause
 from ..services import task_assignment_service as assign
@@ -325,6 +326,14 @@ def dashboard(
 def list_suppliers(
     user: User = Depends(get_current_employee), db: Session = Depends(get_db)
 ) -> list[dict[str, Any]]:
+    """Employee supplier list (optionally served from the Redis Hub cache)."""
+    return hub_cache.cached(
+        "emp-suppliers", f"e{user.id}", {"emp": user.emp_code},
+        lambda: _list_suppliers_uncached(user, db),
+    )
+
+
+def _list_suppliers_uncached(user: User, db: Session) -> list[dict[str, Any]]:
     """Same shape as admin /suppliers, but only the employee's suppliers and with
     every aggregate (unread, signal, counts) computed over in-scope POs only."""
     owned_names = _owned_supplier_names(db, user.emp_code)
@@ -350,24 +359,28 @@ def list_suppliers(
     ).all()
     master_by_upper = {m.supplier_name.strip().upper(): m for m in masters}
 
-    result: list[dict[str, Any]] = []
+    # Original-cased name from a record for suppliers without a master row
+    # (one query for all, instead of one per supplier).
+    no_master = [u for u in owned_names if u not in master_by_upper]
+    rec_name: dict[str, str] = {}
+    if no_master:
+        rec_upper = func.upper(ProcurementRecord.supplier_name)
+        for u, nm in db.execute(
+            select(rec_upper, ProcurementRecord.supplier_name).where(
+                ProcurementRecord.owner_emp_code == user.emp_code, rec_upper.in_(no_master)
+            )
+        ).all():
+            if nm and u not in rec_name:
+                rec_name[u] = nm
+
+    entries: list[tuple[Optional[int], str]] = []
     for upper in sorted(owned_names):
         master = master_by_upper.get(upper)
-        supplier_id = master.id if master else None
-        display_name = master.supplier_name if master else upper
-        # Use the original-cased name from a record when there is no master.
-        if master is None:
-            rec = db.scalar(
-                select(ProcurementRecord).where(
-                    ProcurementRecord.owner_emp_code == user.emp_code,
-                    func.upper(ProcurementRecord.supplier_name) == upper,
-                )
-            )
-            if rec and rec.supplier_name:
-                display_name = rec.supplier_name
-        result.append(
-            _build_scoped_supplier_entry(db, user.emp_code, supplier_id, display_name)
-        )
+        if master is not None:
+            entries.append((master.id, master.supplier_name))
+        else:
+            entries.append((None, rec_name.get(upper, upper)))
+    result = _build_scoped_supplier_entries(db, user.emp_code, entries)
 
     result.sort(
         key=lambda s: (
@@ -377,6 +390,161 @@ def list_suppliers(
         )
     )
     return result
+
+
+def _build_scoped_supplier_entries(
+    db: Session, emp_code: str, entries: list[tuple[Optional[int], str]]
+) -> list[dict[str, Any]]:
+    """Batched :func:`_build_scoped_supplier_entry`: same rows and rules, but
+    each aggregate is one grouped query for all the employee's suppliers
+    instead of ~7 queries per supplier."""
+    if not entries:
+        return []
+    uppers = sorted({name.strip().upper() for _sid, name in entries})
+    ids = sorted({sid for sid, _name in entries if sid})
+
+    rec_upper = func.upper(ProcurementRecord.supplier_name)
+    owned: dict[str, set[str]] = {}
+    for u, po in db.execute(
+        select(rec_upper, ProcurementRecord.supplier_po_no)
+        .where(
+            ProcurementRecord.owner_emp_code == emp_code,
+            rec_upper.in_(uppers),
+            ProcurementRecord.supplier_po_no.isnot(None),
+        )
+        .distinct()
+    ).all():
+        if po:
+            owned.setdefault(u, set()).add(po)
+    all_pos = sorted({po for pos in owned.values() for po in pos})
+
+    po_signals: dict[str, list[str]] = {}
+    for u, sig in db.execute(
+        select(rec_upper, ProcurementRecord.signal).where(
+            ProcurementRecord.owner_emp_code == emp_code,
+            rec_upper.in_(uppers),
+            open_line_clause(),
+            supplier_visible_clause(),
+        )
+    ).all():
+        po_signals.setdefault(u, []).append(hub._norm_signal(sig))
+
+    # Mails / tasks / unread restricted to the employee's (supplier, PO) pairs.
+    mail_n: dict[str, int] = {}
+    mail_drafts: dict[str, int] = {}
+    mail_last: dict[str, Any] = {}
+    mail_types: dict[str, set[str]] = {}
+    tasks: dict[str, int] = {}
+    unread: dict[str, int] = {}
+    latest_subject: dict[str, str] = {}
+    if all_pos:
+        mail_upper = func.upper(MailHistory.supplier_name)
+        for u, po, mt, n, drafts, last_at in db.execute(
+            select(
+                mail_upper,
+                MailHistory.supplier_po_no,
+                MailHistory.mail_type,
+                func.count(MailHistory.id),
+                func.count(MailHistory.id).filter(MailHistory.sent_status == "DRAFT"),
+                func.max(MailHistory.created_at),
+            )
+            .where(mail_upper.in_(uppers), MailHistory.supplier_po_no.in_(all_pos))
+            .group_by(mail_upper, MailHistory.supplier_po_no, MailHistory.mail_type)
+        ).all():
+            if po not in owned.get(u, ()):
+                continue
+            mail_n[u] = mail_n.get(u, 0) + int(n)
+            mail_drafts[u] = mail_drafts.get(u, 0) + int(drafts or 0)
+            mail_types.setdefault(u, set()).add(mt)
+            if last_at is not None and (mail_last.get(u) is None or last_at > mail_last[u]):
+                mail_last[u] = last_at
+        if mail_last:
+            for u, po, subj, at in db.execute(
+                select(mail_upper, MailHistory.supplier_po_no, MailHistory.subject, MailHistory.created_at)
+                .where(
+                    mail_upper.in_(list(mail_last)),
+                    MailHistory.supplier_po_no.in_(all_pos),
+                    MailHistory.created_at.in_(sorted(set(mail_last.values()))),
+                )
+            ).all():
+                if po in owned.get(u, ()) and at == mail_last.get(u) and u not in latest_subject:
+                    latest_subject[u] = subj
+
+        task_upper = func.upper(CommunicationTask.supplier_name)
+        for u, po, n in db.execute(
+            select(task_upper, CommunicationTask.supplier_po_no, func.count(CommunicationTask.id))
+            .where(
+                task_upper.in_(uppers),
+                CommunicationTask.supplier_po_no.in_(all_pos),
+                CommunicationTask.status != "DONE",
+            )
+            .group_by(task_upper, CommunicationTask.supplier_po_no)
+        ).all():
+            if po in owned.get(u, ()):
+                tasks[u] = tasks.get(u, 0) + int(n)
+
+        msg_upper = func.upper(CommunicationMessage.supplier_name)
+        for u, po, n in db.execute(
+            select(msg_upper, CommunicationMessage.supplier_po_no, func.count(CommunicationMessage.id))
+            .where(
+                CommunicationMessage.direction == "INCOMING",
+                CommunicationMessage.read_at.is_(None),
+                msg_upper.in_(uppers),
+                CommunicationMessage.supplier_po_no.in_(all_pos),
+            )
+            .group_by(msg_upper, CommunicationMessage.supplier_po_no)
+        ).all():
+            if po in owned.get(u, ()):
+                unread[u] = unread.get(u, 0) + int(n)
+
+    msg_upper = func.upper(CommunicationMessage.supplier_name)
+    non_po: dict[str, int] = {
+        u: int(n)
+        for u, n in db.execute(
+            select(msg_upper, func.count(CommunicationMessage.id))
+            .where(
+                CommunicationMessage.direction == "INCOMING",
+                CommunicationMessage.supplier_po_no.is_(None),
+                msg_upper.in_(uppers),
+            )
+            .group_by(msg_upper)
+        ).all()
+    }
+
+    mapped: set[int] = set()
+    if ids:
+        from ..models.supplier_email import SupplierEmail
+
+        mapped = set(
+            db.scalars(
+                select(SupplierEmail.supplier_id).where(
+                    SupplierEmail.supplier_id.in_(ids), SupplierEmail.is_active.is_(True)
+                )
+            ).all()
+        )
+
+    out: list[dict[str, Any]] = []
+    for supplier_id, supplier_name in entries:
+        u = supplier_name.strip().upper()
+        sigs = po_signals.get(u, []) + [hub._signal_from_mail_type(t) for t in mail_types.get(u, ())]
+        highest = hub._worst_signal(sigs) if sigs else "GREEN"
+        last_at = mail_last.get(u)
+        out.append({
+            "supplier_id": supplier_id,
+            "supplier_name": supplier_name,
+            "last_subject": latest_subject.get(u) if last_at else None,
+            "last_activity_at": last_at.isoformat() if last_at else None,
+            "open_po_count": len(owned.get(u, ())),
+            "mail_count": mail_n.get(u, 0),
+            "draft_mail_count": mail_drafts.get(u, 0),
+            "task_count": tasks.get(u, 0),
+            "unread_inbound": unread.get(u, 0),
+            "non_po_count": non_po.get(u, 0),
+            "highest_signal": highest,
+            "health_score": hub._HEALTH.get(highest, 65),
+            "mapping_status": "OK" if supplier_id and supplier_id in mapped else "NO_EMAIL",
+        })
+    return out
 
 
 def _build_scoped_supplier_entry(
@@ -504,6 +672,17 @@ def list_pos(
     supplier_id: Optional[int] = None,
     user: User = Depends(get_current_employee),
     db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Employee PO list (optionally served from the Redis Hub cache)."""
+    return hub_cache.cached(
+        "emp-pos", f"e{user.id}",
+        {"emp": user.emp_code, "name": supplier_name, "id": supplier_id},
+        lambda: _list_pos_uncached(supplier_name, supplier_id, user, db),
+    )
+
+
+def _list_pos_uncached(
+    supplier_name: Optional[str], supplier_id: Optional[int], user: User, db: Session
 ) -> list[dict[str, Any]]:
     """Same shape as admin POs list, restricted to in-scope POs.
 
