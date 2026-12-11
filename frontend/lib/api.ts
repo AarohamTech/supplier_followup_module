@@ -1219,14 +1219,6 @@ export const api = {
   refreshPortalAsnTracking: (id: number) =>
     http<Asn>(`/api/portal/asns/${id}/refresh-tracking`, { method: "POST" }),
 
-  // Supplier assistant (Harmony Intelligent, scoped to this supplier's data).
-  portalAssistantHealth: () => http<{ enabled: boolean }>("/api/portal/assistant/health"),
-  portalAssistantChat: (messages: ChatMessage[], language?: "en" | "mr") =>
-    http<AiChatResponse>("/api/portal/assistant/chat", {
-      method: "POST",
-      body: JSON.stringify({ messages, language }),
-    }),
-
   // ─── Employee portal (employee accounts only) ─────────────────────────
   eportalMe: () =>
     http<{ id: number; username: string | null; full_name: string | null; emp_code: string | null; must_change_password: boolean }>(

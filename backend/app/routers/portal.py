@@ -42,8 +42,6 @@ from ..schemas.portal import (
     PortalSummary,
     PortalTask,
 )
-from ..services import ai_service
-from ..services import ai_tools_service
 from ..services import asn_service
 from ..services import attachment_service
 from ..services import courier_tracking_service
@@ -52,7 +50,6 @@ from ..services import communication_message_service as msg_service
 from ..services import notification_service as notif
 from ..services import po_followup_service
 from ..services import commitment_approval_service as commitment_svc
-from ..services.ai_service import AIDisabledError
 
 log = logging.getLogger(__name__)
 
@@ -1176,72 +1173,3 @@ def add_event(
             asn_id=asn.id,
         )
     return AsnOut.model_validate(asn)
-
-
-# ── Supplier assistant (Harmony Intelligent, scoped to this supplier) ─────────
-class _AssistantMessage(BaseModel):
-    role: str = "user"
-    content: str
-
-
-class _AssistantRequest(BaseModel):
-    messages: list[_AssistantMessage] = Field(default_factory=list)
-    # Portal UI language ("en" / "mr"). Only "mr" changes anything; the value is
-    # compared, never copied into the prompt.
-    language: str | None = Field(default=None, max_length=8)
-
-
-# Added to the assistant's instructions when the supplier uses the portal in Marathi.
-_MARATHI_REPLY_RULE = (
-    " Reply in Marathi (मराठी, Devanagari script), whatever language the question "
-    "is in. Keep PO numbers, CRM numbers, ASN numbers, material codes, quantities, "
-    "units and dates exactly as the tools return them."
-)
-
-
-@router.get("/assistant/health")
-def assistant_health(user: User = Depends(get_current_supplier)) -> dict:
-    return {"enabled": bool(ai_service.any_enabled())}
-
-
-@router.post("/assistant/chat")
-def assistant_chat(
-    payload: _AssistantRequest,
-    user: User = Depends(get_current_supplier),
-    db: Session = Depends(get_db),
-) -> dict:
-    if not payload.messages:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "messages cannot be empty")
-
-    name = _supplier_name(db, user)
-    scope = ai_tools_service.ToolScope(supplier_id=user.supplier_id, supplier_name=name)
-    system = (
-        f"You are Harmony Intelligent, the assistant for the supplier '{name}'. "
-        "You can ONLY see this supplier's own purchase orders, shipments (ASNs) and "
-        "message threads — never another supplier's or any internal-only data. "
-        "Always call a tool to fetch real data before answering, and be concise and "
-        "professional. If asked about anything outside this supplier's orders, say you "
-        "can only help with their POs and shipments." + ai_service.AGENT_TOOLS_SUFFIX
-    )
-    if (payload.language or "").strip().lower() == "mr":
-        system += _MARATHI_REPLY_RULE
-    try:
-        if not ai_service.any_enabled():
-            raise AIDisabledError("Harmony Intelligent is currently unavailable.")
-        result = ai_service.chat_with_tools(
-            [m.model_dump() for m in payload.messages],
-            tools=ai_tools_service.tool_specs(scope),
-            executor=ai_tools_service.make_executor(db, scope),
-            system=system,
-        )
-    except AIDisabledError as exc:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("Portal assistant chat failed")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Assistant request failed: {exc}")
-
-    return {
-        "reply": result["reply"],
-        "model": ai_service.active_model(),
-        "tools_used": result.get("tools_used", []),
-    }

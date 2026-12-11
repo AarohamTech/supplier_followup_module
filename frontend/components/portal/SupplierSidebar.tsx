@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Flag, LayoutDashboard, FileSpreadsheet, MessagesSquare, ListChecks, Sparkles, Truck, X } from "@/components/icons";
+import { Flag, LayoutDashboard, FileSpreadsheet, MessagesSquare, ListChecks, Truck, X } from "@/components/icons";
 
 import { LanguageToggle, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,6 @@ import RailBrand from "@/components/layout/RailBrand";
 // Labels are English source strings, translated with t() where they render.
 const items = [
   { href: "/portal", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/portal/assistant", label: "HI Assistant", icon: Sparkles },
   { href: "/portal/pos", label: "My Purchase Orders", icon: FileSpreadsheet },
   { href: "/portal/tasks", label: "Tasks", icon: ListChecks },
   { href: "/portal/communication", label: "Communication Hub", icon: MessagesSquare },
