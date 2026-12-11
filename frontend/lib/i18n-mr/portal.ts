@@ -196,22 +196,10 @@ export const MR_PORTAL: Record<string, string> = {
     "समस्येचे वर्णन करा — काय झाले, खरेदी टीमकडून काय हवे, कोणती मुदत…",
   "Submit issue": "समस्या सबमिट करा",
 
-  // ── HI Assistant (app/portal/assistant/page.tsx) ──
-  "Ask about {name} purchase orders and shipments — it reads your live data.":
-    "{name} च्या खरेदी ऑर्डर आणि शिपमेंटबद्दल विचारा — ते तुमची थेट माहिती वाचते.",
-  "Ask about your purchase orders and shipments — it reads your live data.":
-    "तुमच्या खरेदी ऑर्डर आणि शिपमेंटबद्दल विचारा — ते तुमची थेट माहिती वाचते.",
-  "Assistant is currently unavailable": "सहाय्यक सध्या उपलब्ध नाही",
+  // Shared chat texts (the supplier HI Assistant was removed).
   "Start a conversation. Try:": "संभाषण सुरू करा. हे विचारून पाहा:",
-  "Which of my POs are most at risk right now?": "सध्या माझे कोणते PO सर्वात जास्त धोक्यात आहेत?",
-  "What's the status of my latest purchase order?": "माझ्या नवीनतम खरेदी ऑर्डरची स्थिती काय आहे?",
-  "Show the message history for my most delayed PO.": "माझ्या सर्वात उशीर झालेल्या PO चा संदेश इतिहास दाखवा.",
   "Reading your question…": "तुमचा प्रश्न वाचत आहे…",
-  "Searching your POs & shipments…": "तुमचे PO आणि शिपमेंट शोधत आहे…",
-  "Reviewing your order history & messages…": "तुमचा ऑर्डर इतिहास आणि संदेश तपासत आहे…",
   "Composing the answer…": "उत्तर तयार करत आहे…",
-  "Ask about your orders…  (Enter to send, Shift+Enter for a new line)":
-    "तुमच्या ऑर्डरबद्दल विचारा…  (पाठवण्यासाठी Enter, नवीन ओळीसाठी Shift+Enter)",
 
   // ── First sign-in password change (components/portal/PortalChangePassword) ──
   "Set a new password": "नवीन पासवर्ड सेट करा",
