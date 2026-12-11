@@ -132,16 +132,28 @@ class RouterRbacTests(unittest.TestCase):
         r = self.client.post("/api/auth/login", json={"email": email, "password": "secret123"})
         return r.json()["access_token"]
 
-    def test_admin_only(self):
+    def test_admin_sees_all_staff_scoped_viewer_blocked(self):
         admin = self._token("admin@x.com", "admin")
         manager = self._token("mgr@x.com", "manager")
+        viewer = self._token("view@x.com", "viewer")
         _po_line(self.db, crm="C1", po="PO1", owner="E1")
 
         ok = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {admin}"})
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertTrue(any(p["supplier_po_no"] == "PO1" for p in ok.json()["items"]))
 
-        blocked = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {manager}"})
+        # Staff below admin may open Orders but only see their own POs (this
+        # manager owns none and has no assigned suppliers) and cannot cancel.
+        scoped = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {manager}"})
+        self.assertEqual(scoped.status_code, 200, scoped.text)
+        self.assertEqual(scoped.json()["items"], [])
+        no_cancel = self.client.post(
+            "/api/po-view/pos/PO1/request-cancel?supplier_name=Acme",
+            headers={"Authorization": f"Bearer {manager}"},
+        )
+        self.assertEqual(no_cancel.status_code, 403, no_cancel.text)
+
+        blocked = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {viewer}"})
         self.assertEqual(blocked.status_code, 403, blocked.text)
 
         # cancel sets the whole PO pending

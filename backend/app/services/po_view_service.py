@@ -47,6 +47,7 @@ def grouped_pos(
     page: int | None = None,
     size: int | None = None,
     include_closed: bool = False,
+    scope_clause: Any = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """POs grouped by (supplier, PO), aggregated in SQL so we never load every row.
 
@@ -120,6 +121,8 @@ def grouped_pos(
         base = base.where(R.delisted_at.is_(None))
     if owner_emp_code:
         base = base.where(R.owner_emp_code == owner_emp_code)
+    if scope_clause is not None:  # non-admin staff: only their own POs
+        base = base.where(scope_clause)
     if search and search.strip():
         like = f"%{search.strip()}%"
         base = base.where(or_(
@@ -219,6 +222,7 @@ def material_lines(
     include_closed: bool = False,
     page: int | None = None,
     size: int | None = None,
+    scope_clause: Any = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Material-wise PO lines (one row per material, not grouped by PO) for the
     Orders page. Closed lines (po_open_lines) are hidden unless include_closed;
@@ -229,6 +233,8 @@ def material_lines(
         stmt = stmt.where(open_line_clause(R))
     if owner_emp_code:
         stmt = stmt.where(R.owner_emp_code == owner_emp_code)
+    if scope_clause is not None:  # non-admin staff: only their own POs
+        stmt = stmt.where(scope_clause)
     if signal:
         stmt = stmt.where(func.upper(R.signal) == signal.strip().upper())
     if po_status:
@@ -373,6 +379,7 @@ def _message(m: CommunicationMessage) -> dict[str, Any]:
 def po_detail(
     db: Session, *, supplier_po_no: str, supplier_name: str | None = None,
     owner_emp_code: str | None = None,
+    scope_clause: Any = None,
 ) -> dict[str, Any] | None:
     """Materials + full communication history for one PO. Returns None if no
     matching (scoped) records exist — the caller turns that into a 404.
@@ -387,6 +394,8 @@ def po_detail(
         mstmt = mstmt.where(func.upper(ProcurementRecord.supplier_name) == supplier_name.strip().upper())
     if owner_emp_code:
         mstmt = mstmt.where(ProcurementRecord.owner_emp_code == owner_emp_code)
+    if scope_clause is not None:  # non-admin staff: only their own POs
+        mstmt = mstmt.where(scope_clause)
     all_rows = list(db.scalars(mstmt).all())
     if not all_rows:
         return None

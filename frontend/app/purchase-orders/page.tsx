@@ -90,6 +90,9 @@ const STATUSES = ["", "APPROVED", "NOT APPROVED", "NOT GENERATED"];
 export default function OrdersPage() {
   const { hasRole } = useAuth();
   const isAdmin = hasRole("admin");
+  // Users and managers see their own POs (scoped on the server); viewing only —
+  // cancelling, PDF download and the owner filter stay admin-only.
+  const canView = hasRole("user");
 
   const [rows, setRows] = useState<OrderLine[]>([]);
   const [total, setTotal] = useState(0);
@@ -183,9 +186,9 @@ export default function OrdersPage() {
   }, [debounced, owner, signal, poStatus, dateFrom, dateTo, includeClosed, page]);
 
   useEffect(() => {
-    if (isAdmin) void load();
+    if (canView) void load();
     else setLoading(false);
-  }, [isAdmin, load]);
+  }, [canView, load]);
 
   async function confirmCancel() {
     if (!confirmLine) return;
@@ -230,11 +233,11 @@ export default function OrdersPage() {
     }
   }
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="page-stack">
         <PageHeader title="Orders" description="All purchase order lines." icon={ClipboardList} />
-        <div className="card p-4 text-sm text-brand-muted">This page is available to administrators only.</div>
+        <div className="card p-4 text-sm text-brand-muted">You don't have access to this page.</div>
       </div>
     );
   }
@@ -245,7 +248,11 @@ export default function OrdersPage() {
     <div className="page-stack">
       <PageHeader
         title="Orders"
-        description="Every PO line, material-wise — customer, quantities and per-material cancellation."
+        description={
+          isAdmin
+            ? "Every PO line, material-wise — customer, quantities and per-material cancellation."
+            : "Your PO lines, material-wise — customer, quantities and receipt status."
+        }
         icon={ClipboardList}
       />
       {error && <div className="card p-3 text-xs text-signal-red">{error}</div>}
@@ -263,10 +270,12 @@ export default function OrdersPage() {
         <select className="border border-brand-border rounded px-2 py-2 text-sm bg-card" value={poStatus} onChange={(e) => setPoStatus(e.target.value)}>
           {STATUSES.map((s) => <option key={s} value={s}>{s || "All statuses"}</option>)}
         </select>
-        <select className="border border-brand-border rounded px-2 py-2 text-sm bg-card" value={owner} onChange={(e) => setOwner(e.target.value)}>
-          <option value="">All users</option>
-          {owners.map((o) => <option key={o.emp_code} value={o.emp_code}>{o.name}</option>)}
-        </select>
+        {isAdmin && (
+          <select className="border border-brand-border rounded px-2 py-2 text-sm bg-card" value={owner} onChange={(e) => setOwner(e.target.value)}>
+            <option value="">All users</option>
+            {owners.map((o) => <option key={o.emp_code} value={o.emp_code}>{o.name}</option>)}
+          </select>
+        )}
         <label className="flex items-center gap-1 text-xs text-brand-muted">
           Ship from
           <input type="date" className="border border-brand-border rounded px-2 py-1.5 text-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
@@ -363,7 +372,7 @@ export default function OrdersPage() {
                       <td className="px-3 py-2 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span className="font-medium text-brand-dark">{r.po_short_ref || r.supplier_po_no}</span>
-                          {r.po_trn_no && (
+                          {isAdmin && r.po_trn_no && (
                             <button
                               type="button"
                               title="Download PO PDF"
@@ -422,6 +431,8 @@ export default function OrdersPage() {
                         <span className="inline-flex rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-signal-red ring-1 ring-inset ring-red-100">Cancelled</span>
                       ) : cancelStatusOf(r) === "PENDING" ? (
                         <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-inset ring-amber-100">Pending cancellation</span>
+                      ) : !isAdmin ? (
+                        <span className="text-brand-muted">—</span>
                       ) : (
                         <button
                           type="button"
