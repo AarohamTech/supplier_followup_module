@@ -58,7 +58,7 @@ const groups: { label: string; items: NavItem[] }[] = [
     label: "Procurement",
     items: [
       { href: "/black-followups", label: "Black Follow-ups", icon: ShieldAlert },
-      { href: "/purchase-orders", label: "Orders", icon: ClipboardList, minRole: "admin" },
+      { href: "/purchase-orders", label: "Orders", icon: ClipboardList, minRole: "user" },
       { href: "/cancel-requests", label: "Cancel Requests", icon: Ban, minRole: "admin" },
       { href: "/po-followups", label: "PO Follow-ups", icon: FileSpreadsheet },
       { href: "/po-approvals", label: "PO Approvals", icon: PackageCheck },
