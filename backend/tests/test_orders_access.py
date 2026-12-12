@@ -1,7 +1,8 @@
 """Orders page (/api/po-view) access: staff `user`/`manager` can open it and see
 only their own POs (owned lines + assigned suppliers); admins see everything;
-viewers and portal accounts are refused; cancelling and the admin-only
-helpers stay admin-only. In-memory SQLite — production data untouched."""
+viewers and portal accounts are refused. Users/managers can request
+cancellation of their OWN lines only; the cancel-requests list, owner list
+and PDF stay admin-only. In-memory SQLite — production data untouched."""
 from __future__ import annotations
 
 import os
@@ -103,22 +104,58 @@ class OrdersAccessTests(unittest.TestCase):
         self.as_user(self.viewer)
         self.assertEqual(self.client.get("/api/po-view/lines").status_code, 403)
 
-    def test_cancel_and_admin_helpers_stay_admin_only(self):
+    def _status(self, po):
+        self.db.expire_all()
+        return [r.cancellation_status for r in
+                self.db.query(ProcurementRecord).filter_by(supplier_po_no=po).all()]
+
+    def test_user_can_cancel_their_own_line(self):
         self.as_user(self.user)
         rec_id = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E1-A").one().id
-        for method, path in (
-            ("POST", f"/api/po-view/lines/{rec_id}/request-cancel"),
-            ("POST", "/api/po-view/pos/PO-E1-A/request-cancel"),
-            ("GET", "/api/po-view/line-owners"),
-            ("GET", "/api/po-view/cancel-requests"),
-            ("GET", "/api/po-view/cancel-requests/export"),
-        ):
-            r = self.client.request(method, path, json={"remark": "x"} if method == "POST" else None)
-            self.assertEqual(r.status_code, 403, f"{method} {path}: {r.status_code}")
-        # The line was not touched.
+        r = self.client.post(f"/api/po-view/lines/{rec_id}/request-cancel", json={"remark": "not needed"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["cancellation_status"], "PENDING")
         self.db.expire_all()
         rec = self.db.get(ProcurementRecord, rec_id)
-        self.assertIsNone(rec.cancellation_status)
+        self.assertEqual(rec.cancellation_status, "PENDING")
+        self.assertEqual(rec.cancel_requested_by, "asha@corp.com")
+        self.assertEqual(rec.cancel_remark, "not needed")
+
+    def test_user_can_cancel_their_own_whole_po(self):
+        self.as_user(self.user)
+        r = self.client.post("/api/po-view/pos/PO-E1-A/request-cancel", json={"remark": "x"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._status("PO-E1-A"), ["PENDING"])
+
+    def test_user_cannot_cancel_someone_elses_order(self):
+        self.as_user(self.user)
+        other = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E2-A").one().id
+        r = self.client.post(f"/api/po-view/lines/{other}/request-cancel", json={"remark": "x"})
+        self.assertEqual(r.status_code, 404, r.text)
+        r = self.client.post("/api/po-view/pos/PO-E2-B/request-cancel", json={"remark": "x"})
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(self._status("PO-E2-A"), [None])
+        self.assertEqual(self._status("PO-E2-B"), [None])
+
+    def test_manager_can_cancel_assigned_supplier_line(self):
+        self.as_user(self.manager)
+        rec_id = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E3-G").one().id
+        r = self.client.post(f"/api/po-view/lines/{rec_id}/request-cancel", json={"remark": "x"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._status("PO-E3-G"), ["PENDING"])
+
+    def test_viewer_cannot_cancel(self):
+        self.as_user(self.viewer)
+        rec_id = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E1-A").one().id
+        r = self.client.post(f"/api/po-view/lines/{rec_id}/request-cancel", json={"remark": "x"})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(self._status("PO-E1-A"), [None])
+
+    def test_admin_helpers_stay_admin_only(self):
+        self.as_user(self.user)
+        for path in ("/api/po-view/line-owners", "/api/po-view/cancel-requests",
+                     "/api/po-view/cancel-requests/export"):
+            self.assertEqual(self.client.get(path).status_code, 403, path)
 
     def test_admin_can_still_cancel(self):
         rec_id = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E2-B").one().id

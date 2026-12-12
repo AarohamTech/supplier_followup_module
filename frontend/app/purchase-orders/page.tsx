@@ -90,8 +90,8 @@ const STATUSES = ["", "APPROVED", "NOT APPROVED", "NOT GENERATED"];
 export default function OrdersPage() {
   const { hasRole } = useAuth();
   const isAdmin = hasRole("admin");
-  // Users and managers see their own POs (scoped on the server); viewing only —
-  // cancelling, PDF download and the owner filter stay admin-only.
+  // Users and managers see — and can request cancellation of — their own POs
+  // (scoped on the server). PDF download and the owner filter stay admin-only.
   const canView = hasRole("user");
 
   const [rows, setRows] = useState<OrderLine[]>([]);
@@ -251,7 +251,7 @@ export default function OrdersPage() {
         description={
           isAdmin
             ? "Every PO line, material-wise — customer, quantities and per-material cancellation."
-            : "Your PO lines, material-wise — customer, quantities and receipt status."
+            : "Your PO lines, material-wise — customer, quantities and per-material cancellation."
         }
         icon={ClipboardList}
       />
@@ -431,8 +431,6 @@ export default function OrdersPage() {
                         <span className="inline-flex rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-signal-red ring-1 ring-inset ring-red-100">Cancelled</span>
                       ) : cancelStatusOf(r) === "PENDING" ? (
                         <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-inset ring-amber-100">Pending cancellation</span>
-                      ) : !isAdmin ? (
-                        <span className="text-brand-muted">—</span>
                       ) : (
                         <button
                           type="button"

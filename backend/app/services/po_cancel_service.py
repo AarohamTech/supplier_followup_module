@@ -32,7 +32,11 @@ _TERMINAL = {CANCELLED}
 
 
 def _records_for_po(
-    db: Session, supplier_po_no: str, supplier_name: str | None, owner_emp_code: str | None
+    db: Session,
+    supplier_po_no: str,
+    supplier_name: str | None,
+    owner_emp_code: str | None,
+    scope_clause: Any = None,
 ) -> list[ProcurementRecord]:
     stmt = select(ProcurementRecord).where(ProcurementRecord.supplier_po_no == supplier_po_no)
     # PO numbers are recycled across suppliers, so scope to the supplier when known.
@@ -43,6 +47,9 @@ def _records_for_po(
     # Employee callers pass their emp_code so they can only touch their own POs.
     if owner_emp_code:
         stmt = stmt.where(ProcurementRecord.owner_emp_code == owner_emp_code)
+    # Staff users (non-admin) pass their StaffScope clause: only their own lines.
+    if scope_clause is not None:
+        stmt = stmt.where(scope_clause)
     return list(db.scalars(stmt).all())
 
 
@@ -54,13 +61,14 @@ def request_cancellation(
     requested_by: str | None,
     owner_emp_code: str | None = None,
     remark: str | None = None,
+    scope_clause: Any = None,
 ) -> dict[str, Any] | None:
     """Mark a PO's lines as pending-cancellation and raise the external request.
 
     Returns a summary dict, or None if no matching (owned) PO was found. Idempotent:
     re-requesting an already-pending PO simply keeps it pending.
     """
-    rows = _records_for_po(db, supplier_po_no, supplier_name, owner_emp_code)
+    rows = _records_for_po(db, supplier_po_no, supplier_name, owner_emp_code, scope_clause)
     if not rows:
         return None
 
@@ -115,11 +123,17 @@ def request_line_cancellation(
     record_id: int,
     requested_by: str | None,
     remark: str | None = None,
+    scope_clause: Any = None,
 ) -> dict[str, Any] | None:
     """Material-wise cancel: mark ONE PO line pending-cancellation and raise the
-    external request for just that line. Returns None if the record is unknown."""
+    external request for just that line. Returns None if the record is unknown
+    (or, when ``scope_clause`` is given, not one of the caller's own lines)."""
     rec = db.get(ProcurementRecord, record_id)
     if rec is None:
+        return None
+    if scope_clause is not None and db.scalar(
+        select(ProcurementRecord.id).where(ProcurementRecord.id == record_id, scope_clause)
+    ) is None:
         return None
     remark = (remark or "").strip()[:500] or None
     if (rec.cancellation_status or "").upper() not in _TERMINAL:
