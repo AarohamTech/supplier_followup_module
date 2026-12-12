@@ -368,3 +368,80 @@ button, a, .chip, input, select, textarea {
 }
 /* The dark-mode page header tile sits on a near-black page; lift it a step. */
 .dark .icon-tile.bg-ink { --tile: 38 44 54; }
+
+/* Communication Hub: thin scrollbars that stay visible on the light and dark
+   themes (the browser default is near-invisible on the dark card colours). */
+.hub-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--brand-muted) / 0.45) transparent;
+}
+.hub-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.hub-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hub-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgb(var(--brand-muted) / 0.45);
+}
+.hub-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--brand-muted) / 0.7);
+}
+
+/* Communication Hub responsive layout, driven by the Hub's own width (so the
+   staff sidebar is accounted for). Narrow: one pane at a time (list or chat,
+   with a back button). Wide: list + chat side by side. The details / HI panel
+   overlays the chat until there is room for it beside the chat. */
+.hub-shell {
+  container-type: inline-size;
+}
+.hub-list,
+.hub-chat {
+  display: flex;
+}
+.hub-list {
+  width: 100%;
+}
+.hub-back {
+  display: grid;
+}
+.hub-shell[data-pane="chat"] .hub-list,
+.hub-shell[data-pane="list"] .hub-chat {
+  display: none;
+}
+.hub-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 30;
+}
+.hub-panel-open {
+  box-shadow: -12px 0 32px -12px rgb(0 0 0 / 0.35);
+}
+@container (min-width: 640px) {
+  .hub-shell[data-pane] .hub-list,
+  .hub-shell[data-pane] .hub-chat {
+    display: flex;
+  }
+  .hub-list {
+    width: 300px;
+    border-right-width: 1px;
+  }
+  .hub-back {
+    display: none;
+  }
+}
+@container (min-width: 1000px) {
+  .hub-list {
+    width: 340px;
+  }
+}
+@container (min-width: 1140px) {
+  .hub-panel {
+    position: static;
+  }
+  .hub-panel-open {
+    box-shadow: none;
+  }
+}

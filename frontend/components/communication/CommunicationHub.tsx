@@ -38,6 +38,7 @@ import type {
 } from "@/lib/types";
 import {
   AlertTriangle,
+  ArrowLeft,
   Bell,
   CheckCircle2,
   ChevronDown,
@@ -1204,6 +1205,22 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   }, [panelKind]);
 
   const noPo = !activePo || !activeSupplier;
+  // When the Hub itself is narrow (phones, or a tablet next to the app sidebar)
+  // it shows one pane at a time: the chat list, or the open conversation. The
+  // breakpoints are container queries on the Hub's own width (.hub-shell in
+  // globals.css), so the app's sidebar is accounted for.
+  const [mobilePane, setMobilePane] = useState<"list" | "chat">("list");
+  const mobileBack = (
+    <button
+      type="button"
+      onClick={() => setMobilePane("list")}
+      aria-label={t("Back")}
+      title={t("Back")}
+      className="hub-back -ml-1 h-9 w-9 shrink-0 place-items-center rounded-full text-brand-dark hover:bg-card active:scale-[0.97]"
+    >
+      <ArrowLeft size={19} />
+    </button>
+  );
 
   const sourceToggle = showCustomers ? (
     <div className="inline-flex shrink-0 rounded-lg border border-brand-border bg-subtle p-0.5 text-xs font-semibold">
@@ -1234,10 +1251,15 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   const openTaskCount = contextTasks.filter((tk) => tk.status !== "DONE").length;
 
   return (
-    <div className="-m-5 flex h-[calc(100vh-65px)] overflow-hidden bg-brand-surface sm:-m-6 lg:-m-8">
+    <div
+      data-pane={mobilePane}
+      className="hub-shell relative -mx-4 -my-6 flex h-[calc(100vh-65px)] min-h-0 overflow-hidden bg-brand-surface sm:-m-6 lg:-m-8"
+    >
       {/* ── Chat list: suppliers; the selected one drops down to its POs ──── */}
-      <aside className="flex w-[340px] min-w-[300px] shrink-0 flex-col overflow-hidden border-r border-brand-border bg-card">
-        <div className="flex flex-col gap-3 px-4 pb-2 pt-4">
+      <aside
+        className="hub-list min-h-0 shrink-0 flex-col overflow-hidden border-brand-border bg-card"
+      >
+        <div className="flex shrink-0 flex-col gap-3 px-4 pb-2 pt-4">
           <div className="flex items-center gap-1">
             <h1 className="min-w-0 flex-1 truncate text-[26px] font-semibold leading-none text-brand-dark">
               {t("Communication Hub")}
@@ -1262,7 +1284,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
           </div>
           {sourceToggle}
           <SearchBox value={search} onChange={setSearch} placeholder={t("Search supplier or subject…")} />
-          <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">
+          <div className="hub-scroll -mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-2">
             {QUEUE_FILTERS.map((f) => {
               const count =
                 f.key === "drafts"
@@ -1295,7 +1317,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
 
         {error && <div className="mx-3 mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-signal-red">{t(error)}</div>}
 
-        <div className="flex-1 overflow-y-auto px-2 pb-3">
+        <div className="hub-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
           {loading && supplierList.length === 0 ? (
             <EmptyState icon={<Loader2 className="animate-spin" size={18} />}>{t("Loading…")}</EmptyState>
           ) : filteredSuppliers.length === 0 ? (
@@ -1331,7 +1353,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                                   <SearchBox value={poSearch} onChange={setPoSearch} placeholder={t("Search PO no. or material…")} />
                                 </div>
                               )}
-                              <div className="max-h-[420px] space-y-1 overflow-y-auto">
+                              <div className="hub-scroll max-h-[420px] space-y-1 overflow-y-auto">
                                 {poList.length === 0 ? (
                                   <div className="px-2.5 py-2 text-[13px] text-brand-muted">
                                     {loading ? t("Loading…") : t("No POs for this supplier.")}
@@ -1346,7 +1368,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                                       key={p.procurement_record_id}
                                       p={p}
                                       active={p.procurement_record_id === selectedProcurementId && !inOther}
-                                      onClick={() => void handleSelectPo(p.procurement_record_id, p.supplier_name, p.supplier_po_no, p.supplier_po_nos)}
+                                      onClick={() => {
+                                        setMobilePane("chat");
+                                        void handleSelectPo(p.procurement_record_id, p.supplier_name, p.supplier_po_no, p.supplier_po_nos);
+                                      }}
                                     />
                                   ))
                                 )}
@@ -1363,7 +1388,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                             </>
                           ) : (
                             <>
-                              <div className="max-h-[420px] space-y-1 overflow-y-auto">
+                              <div className="hub-scroll max-h-[420px] space-y-1 overflow-y-auto">
                                 {otherMails.length === 0 ? (
                                   <div className="px-2.5 py-2 text-[13px] text-brand-muted">{t("No mails without a PO for this supplier.")}</div>
                                 ) : (
@@ -1372,7 +1397,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                                       key={om.thread_key}
                                       t={om}
                                       active={om.thread_key === selectedOtherKey}
-                                      onClick={() => void handleSelectOther(om)}
+                                      onClick={() => {
+                                        setMobilePane("chat");
+                                        void handleSelectOther(om);
+                                      }}
                                     />
                                   ))
                                 )}
@@ -1397,19 +1425,22 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       </aside>
 
       {/* ── Conversation ─────────────────────────────────────────────────── */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-subtle">
+      <main className="hub-chat min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-subtle">
         {(activePo && activeSupplier) || (inOther && thread) ? (
           <>
             {activePo && activeSupplier ? (
-              <header className="glass z-10 flex h-16 shrink-0 items-center gap-3 border-b border-brand-border/70 px-4 sm:px-5">
-                <Avatar name={activeSupplier.supplier_name} signal={threadSignal} size={40} />
+              <header className="glass z-10 flex h-16 shrink-0 items-center gap-2 border-b border-brand-border/70 px-3 sm:gap-3 sm:px-5">
+                {mobileBack}
+                <span className="hidden shrink-0 sm:flex">
+                  <Avatar name={activeSupplier.supplier_name} signal={threadSignal} size={40} />
+                </span>
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate text-[17px] font-semibold leading-tight text-brand-dark">
                     PO {activePo.po_ref ?? `#${activePo.supplier_po_no}`}
                   </h2>
                   <div className="truncate text-[13px] text-brand-muted">{activeSupplier.supplier_name}</div>
                 </div>
-                <div className="flex items-center gap-0.5">
+                <div className="flex shrink-0 items-center sm:gap-0.5">
                   <HeaderIcon label={t("Materials & committed dates")} pressed={headerMatsOpen} onClick={() => setHeaderMatsOpen((v) => !v)}>
                     <Package size={19} />
                   </HeaderIcon>
@@ -1425,14 +1456,15 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                   <HeaderIcon label={t("Details & actions")} pressed={detailsOpen && !hiOpen} onClick={() => { setHiOpen(false); setDetailsOpen((v) => (hiOpen ? true : !v)); }} badge={openTaskCount}>
                     <Info size={19} />
                   </HeaderIcon>
-                  <HeaderIcon label={t("More")} onClick={seedAssign}>
+                  <HeaderIcon label={t("More")} onClick={seedAssign} className="hidden sm:grid">
                     <MoreHorizontal size={19} />
                   </HeaderIcon>
                 </div>
               </header>
             ) : (
               /* Non-PO "Other Mails" header — no PO chrome (materials / details / tasks). */
-              <header className="glass z-10 flex h-16 shrink-0 items-center gap-3 border-b border-brand-border/70 px-4 sm:px-5">
+              <header className="glass z-10 flex h-16 shrink-0 items-center gap-2 border-b border-brand-border/70 px-3 sm:gap-3 sm:px-5">
+                {mobileBack}
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-card text-brand-muted ring-1 ring-brand-border">
                   <Mail size={17} />
                 </span>
@@ -1450,11 +1482,11 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
             >
               <div className="min-h-0 overflow-hidden">
                 {activePo && (
-                  <div className="border-b border-brand-border bg-card px-5 py-3">
+                  <div className="border-b border-brand-border bg-card px-3 py-3 sm:px-5">
                     {(activePo.materials?.length ?? 0) === 0 ? (
                       <div className="text-sm text-brand-muted">{t("No materials on this PO.")}</div>
                     ) : (
-                      <div className="max-h-56 overflow-auto">
+                      <div className="hub-scroll max-h-56 overflow-auto">
                         <table className="min-w-full text-left text-[13px]">
                           <thead>
                             <tr className="text-xs text-brand-muted">
@@ -1502,7 +1534,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
             </div>
 
             {/* Thread */}
-            <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-8">
+            <div className="hub-scroll min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-6 lg:px-8">
               {/* Pinned facts */}
               <div className="mb-5 flex flex-wrap items-center justify-center gap-1.5">
                 {activePo && activeSupplier ? (
@@ -1584,7 +1616,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                     ))}
                   </div>
                 )}
-                <div className="mb-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
+                <div className="hub-scroll mb-2 flex gap-1.5 overflow-x-auto pb-1.5">
                   {TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.label}
@@ -1716,11 +1748,12 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       <div
         ref={panelRef}
         aria-hidden={!panelKind}
-        className="shrink-0 overflow-hidden border-brand-border bg-card transition-[width] duration-500 ease-spring"
-        style={{ width: panelKind ? 360 : 0, borderLeftWidth: panelKind ? 1 : 0 }}
+        className={`hub-panel shrink-0 overflow-hidden border-brand-border bg-card transition-[width] duration-500 ease-spring ${panelKind ? "hub-panel-open" : ""}`}
+        // On a narrow Hub the panel overlays the conversation instead of squeezing it.
+        style={{ width: panelKind ? "min(360px, 100%)" : 0, borderLeftWidth: panelKind ? 1 : 0 }}
       >
         {shownPanel === "hi" ? (
-          <aside aria-label={t("HI Assistant")} className="flex h-full w-[360px] flex-col">
+          <aside aria-label={t("HI Assistant")} className="flex h-full w-[min(360px,100vw)] flex-col">
             <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-brand-border px-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-50 text-signal-red">
@@ -1743,7 +1776,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               </button>
             </div>
 
-            <div className="flex-1 space-y-2.5 overflow-y-auto bg-subtle/60 p-3">
+            <div className="hub-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-subtle/60 p-3">
               {hiMessages.length === 0 && !agentBusy && (
                 <div className="mt-6 text-center text-[13px] text-brand-muted">
                   {t("Ask HI to summarise the thread, draft a reply, or set up a followup.")}
@@ -1832,7 +1865,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
             </div>
           </aside>
         ) : (
-          <aside aria-label={t("Details & Actions")} className="flex h-full w-[360px] flex-col">
+          <aside aria-label={t("Details & Actions")} className="flex h-full w-[min(360px,100vw)] flex-col">
             <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-brand-border px-4">
               <div className="min-w-0">
                 <div className="font-display text-xl font-semibold leading-tight text-brand-dark">
@@ -1849,7 +1882,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               </button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto p-4">
+            <div className="hub-scroll min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
               {/* Recommended */}
               <div className="rounded-xl bg-red-50 p-3.5">
                 <div className="text-xs font-semibold text-signal-red">{t("Recommended")}</div>
@@ -1921,7 +1954,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                     )}
                   </button>
                   {showMaterials && (
-                    <div className="mt-2 overflow-x-auto rounded-lg border border-brand-border">
+                    <div className="hub-scroll mt-2 overflow-x-auto rounded-lg border border-brand-border">
                       <table className="min-w-full text-xs">
                         <thead className="bg-subtle">
                           <tr>
@@ -2090,6 +2123,7 @@ function HeaderIcon({
   disabled,
   accent,
   badge,
+  className = "grid",
 }: {
   children: React.ReactNode;
   label: string;
@@ -2098,6 +2132,7 @@ function HeaderIcon({
   disabled?: boolean;
   accent?: boolean;
   badge?: number;
+  className?: string;
 }) {
   return (
     <button
@@ -2107,7 +2142,7 @@ function HeaderIcon({
       aria-label={label}
       title={label}
       aria-pressed={pressed}
-      className={`relative grid h-10 w-10 place-items-center rounded-[10px] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-30 ${
+      className={`relative ${className} h-9 w-9 place-items-center rounded-[10px] sm:h-10 sm:w-10 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-30 ${
         pressed
           ? "bg-red-50 text-signal-red"
           : accent
@@ -2379,7 +2414,11 @@ function MailBubble({
   return (
     <div className={`flex flex-col ${isIncoming ? "items-start" : "items-end"}`}>
       <div
-        className={`group relative max-w-[78%] rounded-[18px] px-4 py-3 ${
+        className={`group relative min-w-0 rounded-[18px] px-3 py-3 sm:px-4 ${
+          // An HTML mail is laid out by its own width, so give it the room up front
+          // (an iframe alone would size the bubble to the default 300px).
+          mail.body_html ? "w-full lg:w-[88%]" : "max-w-[92%] sm:max-w-[78%]"
+        } ${
           isIncoming
             ? "rounded-bl-md bg-card shadow-card"
             : isDraft
@@ -2443,7 +2482,7 @@ function MailBubble({
 function ThreadMessageTable({ rows }: { rows: ThreadTableRow[] }) {
   const { t } = useT();
   return (
-    <div className="mt-3 overflow-x-auto rounded border border-brand-border bg-card">
+    <div className="hub-scroll mt-3 overflow-x-auto rounded border border-brand-border bg-card">
       <table className="min-w-full text-xs">
         <thead className="bg-subtle">
           <tr>

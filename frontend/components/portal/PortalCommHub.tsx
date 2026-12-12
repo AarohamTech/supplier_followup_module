@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Inbox,
   Loader2,
   Mail,
@@ -100,6 +101,9 @@ export default function PortalCommHub({
   const errorText = useErrorText();
   const [pos, setPos] = useState<CommHubPoRow[]>([]);
   const [active, setActive] = useState<string | null>(null);
+  // When the workspace is narrow (phones) it shows one pane at a time: the PO
+  // list or the open conversation (container queries on .hub-shell, globals.css).
+  const [mobilePane, setMobilePane] = useState<"list" | "chat">("list");
   const [messages, setMessages] = useState<PortalMessage[]>([]);
   const [materials, setMaterials] = useState<{ material_name: string; signal?: string | null; commitment_date?: string | null }[]>([]);
   const [poTasks, setPoTasks] = useState<PortalTask[]>([]);
@@ -290,9 +294,9 @@ export default function PortalCommHub({
   };
 
   return (
-    <div className="-m-5 flex h-[calc(100vh-65px)] flex-col bg-brand-surface sm:-m-6 lg:-m-8">
+    <div className="-mx-4 -my-6 flex h-[calc(100vh-65px)] min-h-0 flex-col bg-brand-surface sm:-m-6 lg:-m-8">
       {/* Header */}
-      <header className="flex flex-wrap items-center gap-3 border-b border-brand-border bg-card px-6 py-3">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-brand-border bg-card px-4 py-3 sm:px-6">
         <span className="icon-tile bg-red-50 text-signal-red">
           <MessagesSquare size={17} />
         </span>
@@ -326,14 +330,14 @@ export default function PortalCommHub({
       )}
 
       {/* Workspace */}
-      <div className="flex flex-1 gap-4 overflow-hidden p-4">
+      <div data-pane={mobilePane} className="hub-shell flex min-h-0 flex-1 gap-4 overflow-hidden p-3 sm:p-4">
         {/* LEFT — PO list */}
-        <aside className="flex w-[340px] min-w-[280px] shrink-0 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
+        <aside className="hub-list min-h-0 shrink-0 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
           <div className="flex items-center justify-between px-4 py-2.5">
             <span className="text-xs font-semibold uppercase tracking-wide text-brand-muted">{t("Purchase Orders")}</span>
             <span className="text-[11px] text-brand-muted">{filtered.length}</span>
           </div>
-          <div className="flex-1 overflow-y-auto border-t border-brand-border">
+          <div className="hub-scroll min-h-0 flex-1 overflow-y-auto border-t border-brand-border">
             {loadingPos && pos.length === 0 ? (
               <EmptyState icon={<Loader2 className="animate-spin" size={18} />}>{t("Loading…")}</EmptyState>
             ) : filtered.length === 0 ? (
@@ -345,7 +349,10 @@ export default function PortalCommHub({
                   p={p}
                   counterpartyLabel={counterpartyLabel}
                   active={p.supplier_po_no === active}
-                  onClick={() => setActive(p.supplier_po_no)}
+                  onClick={() => {
+                    setActive(p.supplier_po_no);
+                    setMobilePane("chat");
+                  }}
                 />
               ))
             )}
@@ -353,12 +360,21 @@ export default function PortalCommHub({
         </aside>
 
         {/* CENTER — conversation */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
+        <main className="hub-chat min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-brand-border bg-card shadow-sm">
           {activePo ? (
             <>
-              <div className="flex items-center gap-2 border-b border-brand-border px-5 py-3">
+              <div className="flex items-center gap-2 border-b border-brand-border px-3 py-3 sm:px-5">
+                <button
+                  type="button"
+                  onClick={() => setMobilePane("list")}
+                  aria-label={t("Back")}
+                  title={t("Back")}
+                  className="hub-back -ml-1 h-8 w-8 shrink-0 place-items-center rounded-full text-brand-dark hover:bg-subtle"
+                >
+                  <ArrowLeft size={18} />
+                </button>
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SIGNAL_DOT[(activePo.signal || "").toUpperCase()] ?? "bg-subtle"}`} />
-                <h2 className="truncate font-semibold text-brand-dark">
+                <h2 className="min-w-0 truncate font-semibold text-brand-dark">
                   PO {supplierPoNo(activePo)}
                   {/* "Your buyer" (supplier mode) is translated; real names pass through unchanged. */}
                   <span className="ml-2 font-normal text-brand-muted">{t(activePo.counterparty)}</span>
@@ -368,7 +384,7 @@ export default function PortalCommHub({
                 </span>
               </div>
 
-              <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6 lg:px-10">
+              <div className="hub-scroll min-h-0 flex-1 space-y-6 overflow-y-auto px-3 py-5 sm:px-6 sm:py-6 lg:px-10">
                 {loadingMsgs ? (
                   <EmptyState icon={<Loader2 className="animate-spin" size={22} />}>{t("Loading messages…")}</EmptyState>
                 ) : messages.length === 0 ? (
@@ -384,7 +400,7 @@ export default function PortalCommHub({
               </div>
 
               {/* Composer */}
-              <div className="border-t border-brand-border px-5 py-3">
+              <div className="shrink-0 border-t border-brand-border px-3 py-3 sm:px-5">
                 <AttachmentDropArea onFiles={(files) => void addFiles(files)}>
                   <div className="relative">
                     <textarea
@@ -398,10 +414,10 @@ export default function PortalCommHub({
                       }}
                       placeholder={t("Type your message…  (Enter to send, Shift+Enter for a new line; drop files to attach)")}
                       className={`h-24 w-full resize-none rounded-lg border border-brand-border bg-subtle p-3 ${
-                        adapter.outlookCompose ? "pr-44" : "pr-24"
+                        adapter.outlookCompose ? "sm:pr-44" : "sm:pr-24"
                       } text-sm outline-none focus:border-signal-red/40 focus:bg-card`}
                     />
-                    <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
+                    <div className="mt-2 flex items-center justify-end gap-1.5 sm:absolute sm:bottom-3 sm:right-3 sm:mt-0">
                       <AttachButton onFiles={(files) => void addFiles(files)} disabled={sending} />
                       {adapter.outlookCompose && (
                         <button
@@ -456,7 +472,7 @@ export default function PortalCommHub({
               {activePo ? `PO ${supplierPoNo(activePo)}` : t("No PO selected")}
             </div>
           </div>
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="hub-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
             {!activePo ? (
               <EmptyState icon={<Inbox size={18} />}>{t("Select a PO to see its details.")}</EmptyState>
             ) : (
@@ -590,7 +606,11 @@ function MessageBubble({
   return (
     <div className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
       <div
-        className={`max-w-[82%] rounded-2xl border p-4 shadow-sm ${
+        className={`min-w-0 rounded-2xl border p-3 shadow-sm sm:p-4 ${
+          // An HTML mail needs its width up front (an iframe alone would size
+          // the bubble to the default 300px and squeeze the mail's tables).
+          m.body_html ? "w-full" : "max-w-[92%] sm:max-w-[82%]"
+        } ${
           isMine
             ? "border-amber-100 bg-amber-50 dark:border-amber-500/20 dark:bg-amber-500/10"
             : "border-brand-border bg-card"
