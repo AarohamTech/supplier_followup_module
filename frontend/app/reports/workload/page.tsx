@@ -388,6 +388,7 @@ export default function WorkloadReportPage() {
                   <th className="px-3 py-2 text-right font-semibold">PO lines</th>
                   <th className="px-3 py-2 text-right font-semibold">Pending POs</th>
                   <th className="px-3 py-2 text-right font-semibold">Green POs</th>
+                  <th className="px-3 py-2 text-right font-semibold">Yellow POs</th>
                   <th className="px-3 py-2 text-right font-semibold">Red POs</th>
                   <th className="px-3 py-2 text-right font-semibold">Black POs</th>
                   <th className="w-8 px-2 py-2" aria-hidden />
@@ -428,6 +429,7 @@ export default function WorkloadReportPage() {
                       <td className="px-3 py-2 text-right">{cell(c.po_lines)}</td>
                       <td className="px-3 py-2 text-right">{cell(c.pos.pending)}</td>
                       <td className="px-3 py-2 text-right">{cell(c.pos.green, "GREEN")}</td>
+                      <td className="px-3 py-2 text-right">{cell(c.pos.yellow, "YELLOW")}</td>
                       <td className="px-3 py-2 text-right">{cell(c.pos.red, "RED", true)}</td>
                       <td className="px-3 py-2 text-right">{cell(c.pos.black, "BLACK", true)}</td>
                       <td className="px-2 py-2 text-brand-muted"><ChevronRight size={14} /></td>
@@ -436,7 +438,7 @@ export default function WorkloadReportPage() {
                 })}
                 {customers.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-brand-muted">
+                    <td colSpan={10} className="px-4 py-8 text-center text-brand-muted">
                       No customers yet — customer fields populate on the next CRM ingest.
                     </td>
                   </tr>
