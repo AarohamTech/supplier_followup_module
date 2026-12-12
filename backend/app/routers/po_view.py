@@ -4,8 +4,9 @@
 Access: any staff ``user`` and above (viewer excluded). Admins see every PO;
 users and managers see only their own POs — lines they own (emp code) plus
 suppliers assigned to them, the same StaffScope rule as the Hub and PO
-Approvals. Cancelling, the cancel-requests list and the owner filter stay
-admin-only."""
+Approvals. Users and managers can also request cancellation of their own PO
+lines (same flow as admin); the cancel-requests list, owner filter and PO PDF
+stay admin-only."""
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -130,19 +131,22 @@ def list_line_owners(db: Session = Depends(get_db)) -> dict:
     return {"owners": po_view_service.line_owners(db)}
 
 
-@router.post("/lines/{record_id}/request-cancel", dependencies=[Depends(require_admin)])
+@router.post("/lines/{record_id}/request-cancel")
 def request_line_cancel(
     record_id: int,
     payload: PoCancelIn | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
 ) -> dict:
-    """Material-wise cancellation: one PO line, with the requester's remark."""
+    """Material-wise cancellation: one PO line, with the requester's remark.
+    Admins can cancel any line; users/managers only their own (404 otherwise)."""
     result = po_cancel_service.request_line_cancellation(
         db,
         record_id=record_id,
         requested_by=user.email,
         remark=payload.remark if payload else None,
+        scope_clause=_scope(staff),
     )
     if result is None:
         raise HTTPException(404, "PO line not found")
@@ -165,15 +169,17 @@ def po_detail(
     return detail
 
 
-@router.post("/pos/{supplier_po_no}/request-cancel", dependencies=[Depends(require_admin)])
+@router.post("/pos/{supplier_po_no}/request-cancel")
 def request_cancel(
     supplier_po_no: str,
     payload: PoCancelIn | None = None,
     supplier_name: str | None = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
 ) -> dict:
-    """Raise a cancellation for the whole PO (all lines, any owner)."""
+    """Raise a cancellation for the whole PO. Admins: all lines, any owner;
+    users/managers: only their own lines of that PO (404 if they own none)."""
     result = po_cancel_service.request_cancellation(
         db,
         supplier_po_no=supplier_po_no,
@@ -181,6 +187,7 @@ def request_cancel(
         requested_by=user.email,
         owner_emp_code=None,
         remark=payload.remark if payload else None,
+        scope_clause=_scope(staff),
     )
     if result is None:
         raise HTTPException(404, "PO not found")

@@ -143,7 +143,8 @@ class RouterRbacTests(unittest.TestCase):
         self.assertTrue(any(p["supplier_po_no"] == "PO1" for p in ok.json()["items"]))
 
         # Staff below admin may open Orders but only see their own POs (this
-        # manager owns none and has no assigned suppliers) and cannot cancel.
+        # manager owns none and has no assigned suppliers), so they cannot
+        # cancel someone else's PO either.
         scoped = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {manager}"})
         self.assertEqual(scoped.status_code, 200, scoped.text)
         self.assertEqual(scoped.json()["items"], [])
@@ -151,7 +152,7 @@ class RouterRbacTests(unittest.TestCase):
             "/api/po-view/pos/PO1/request-cancel?supplier_name=Acme",
             headers={"Authorization": f"Bearer {manager}"},
         )
-        self.assertEqual(no_cancel.status_code, 403, no_cancel.text)
+        self.assertEqual(no_cancel.status_code, 404, no_cancel.text)
 
         blocked = self.client.get("/api/po-view/pos", headers={"Authorization": f"Bearer {viewer}"})
         self.assertEqual(blocked.status_code, 403, blocked.text)
