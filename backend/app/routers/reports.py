@@ -18,7 +18,7 @@ Postgres (prod). Mounted admin-only in main.py.
 from __future__ import annotations
 
 import io
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -703,8 +703,10 @@ def workload_supplier_detail(supplier_id: int, db: Session = Depends(get_db)) ->
 
 # ── Excel exports ────────────────────────────────────────────────────────────
 def _fmt_cell(v: Any) -> Any:
-    if isinstance(v, datetime):
-        return v.strftime("%Y-%m-%d %H:%M")
+    # Keep dates as real Excel dates (sortable/filterable); openpyxl can't
+    # write timezone-aware datetimes, so drop the tz (values are UTC already).
+    if isinstance(v, datetime) and v.tzinfo is not None:
+        return v.replace(tzinfo=None)
     return v
 
 
@@ -717,6 +719,13 @@ def _add_sheet(wb: Any, title: str, headers: list[str], rows: list[list[Any]]) -
         c.font = Font(bold=True)
     for row in rows:
         ws.append([_fmt_cell(v) for v in row])
+    # One consistent date format for every date column (some were text before).
+    for xl_row in ws.iter_rows(min_row=2):
+        for c in xl_row:
+            if isinstance(c.value, datetime):
+                c.number_format = "yyyy-mm-dd hh:mm" if (c.value.hour or c.value.minute) else "yyyy-mm-dd"
+            elif isinstance(c.value, date):
+                c.number_format = "yyyy-mm-dd"
     ws.freeze_panes = "A2"
     for idx, h in enumerate(headers, start=1):
         width = max(len(str(h)) + 2, 12)
@@ -804,11 +813,12 @@ def workload_export(db: Session = Depends(get_db)) -> StreamingResponse:
     _add_sheet(
         wb, "Users",
         ["User", "Role", "Emp Code", "PO Lines", "Pending POs", "Overdue POs",
-         "Red POs", "Black POs", "Open Tasks", "Overdue Tasks", "Due Today",
-         "Done", "Open Escalations", "Last Login"],
+         "Green POs", "Yellow POs", "Red POs", "Black POs", "Open Tasks", "Overdue Tasks",
+         "Due Today", "Done", "Open Escalations", "Last Login"],
         [
             [u["name"], u["role"], u["emp_code"], u["pos"]["total"], u["pos"]["pending"],
-             u["pos"]["overdue"], u["pos"]["red"], u["pos"]["black"], u["tasks"]["open"],
+             u["pos"]["overdue"], u["pos"]["green"], u["pos"]["yellow"],
+             u["pos"]["red"], u["pos"]["black"], u["tasks"]["open"],
              u["tasks"]["overdue"], u["tasks"]["due_today"], u["tasks"]["done"],
              u["tasks"]["escalations"], u["last_login_at"]]
             for u in data["users"]
@@ -817,11 +827,12 @@ def workload_export(db: Session = Depends(get_db)) -> StreamingResponse:
     _add_sheet(
         wb, "Suppliers",
         ["Supplier", "Worst Signal", "PO Lines", "Pending POs", "Overdue POs",
-         "Red POs", "Black POs", "Avg Follow-ups", "Open Tasks", "Open Escalations",
+         "Green POs", "Yellow POs", "Red POs", "Black POs", "Avg Follow-ups", "Open Tasks", "Open Escalations",
          "Mail In", "Mail Out", "Unread", "ASNs", "In Transit", "Delivered"],
         [
             [s["supplier_name"], s["worst_signal"], s["pos"]["total"], s["pos"]["pending"],
-             s["pos"]["overdue"], s["pos"]["red"], s["pos"]["black"],
+             s["pos"]["overdue"], s["pos"]["green"], s["pos"]["yellow"],
+             s["pos"]["red"], s["pos"]["black"],
              s["pos"]["avg_followups"], s["tasks"]["open"], s["tasks"]["escalations"],
              s["mails"]["incoming"], s["mails"]["outgoing"], s["mails"]["unread"],
              s["asns"]["total"], s["asns"]["in_transit"], s["asns"]["delivered"]]
