@@ -147,17 +147,20 @@ export function PendingPoTable({ rows, showSupplier }: { rows: WorkloadPendingPo
         <h2 className="text-sm font-semibold text-brand-dark">{t("Pending PO lines ({n})", { n: rows.length })}</h2>
         <p className="text-xs text-brand-muted">{t("Not yet dispatched/closed — earliest ship date first.")}</p>
       </div>
-      <div className="overflow-x-auto">
+      <div className="report-scroll">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">
               <th className="px-4 py-2 font-semibold">{t("PO No.")}</th>
+              <th className="px-3 py-2 font-semibold">{t("Buyer")}</th>
               <th className="px-3 py-2 font-semibold">{t("Material")}</th>
               {showSupplier && <th className="px-3 py-2 font-semibold">{t("Supplier")}</th>}
               <th className="px-3 py-2 font-semibold">{t("Customer")}</th>
               <th className="px-3 py-2 font-semibold">{t("Customer PO")}</th>
               <th className="px-3 py-2 font-semibold">{t("Signal")}</th>
-              <th className="px-3 py-2 text-right font-semibold">{t("Qty")}</th>
+              <th className="px-3 py-2 text-right font-semibold">{t("PO Qty")}</th>
+              <th className="px-3 py-2 text-right font-semibold">{t("GRN Qty")}</th>
+              <th className="px-3 py-2 text-right font-semibold">{t("Leftover Qty")}</th>
               <th className="px-3 py-2 text-right font-semibold">{t("Rate")}</th>
               <th className="px-3 py-2 text-right font-semibold">{t("Stock")}</th>
               <th className="px-3 py-2 font-semibold">{t("Status")}</th>
@@ -172,6 +175,12 @@ export function PendingPoTable({ rows, showSupplier }: { rows: WorkloadPendingPo
             {rows.map((r) => (
               <tr key={r.procurement_record_id} className="hover:bg-subtle/50">
                 <td className="px-4 py-2 font-medium text-brand-dark whitespace-nowrap">{r.supplier_po_no}</td>
+                <td className="max-w-[170px] px-3 py-2">
+                  <div className="truncate text-brand-dark" title={r.buyer_name || r.buyer_emp_code || undefined}>
+                    {r.buyer_name || r.buyer_emp_code || "—"}
+                  </div>
+                  {r.buyer_name && r.buyer_emp_code && <div className="text-[10px] text-brand-muted">{r.buyer_emp_code}</div>}
+                </td>
                 <td className="max-w-[280px] px-3 py-2">
                   <div className="truncate text-brand-dark" title={r.material_name}>{r.material_name}</div>
                 </td>
@@ -186,8 +195,17 @@ export function PendingPoTable({ rows, showSupplier }: { rows: WorkloadPendingPo
                 <td className="px-3 py-2">
                   {r.signal ? <span className={`badge ${signalChip(r.signal)}`}>{r.signal}</span> : <span className="text-brand-muted">—</span>}
                 </td>
+                <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-brand-dark">
+                  {(() => {
+                    const q = r.po_qty ?? r.qty;
+                    return q != null ? `${q.toLocaleString()}${r.uom ? ` ${r.uom}` : ""}` : "—";
+                  })()}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums text-brand-dark">
-                  {r.qty != null ? `${r.qty.toLocaleString()}${r.uom ? ` ${r.uom}` : ""}` : "—"}
+                  {r.grn_qty != null ? r.grn_qty.toLocaleString() : "—"}
+                </td>
+                <td className={`px-3 py-2 text-right font-semibold tabular-nums ${(r.leftover_qty ?? 0) > 0 ? "text-signal-red" : "text-brand-dark"}`}>
+                  {r.leftover_qty != null ? r.leftover_qty.toLocaleString() : "—"}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums text-brand-dark">
                   {r.rate != null ? r.rate.toLocaleString() : "—"}
@@ -205,7 +223,7 @@ export function PendingPoTable({ rows, showSupplier }: { rows: WorkloadPendingPo
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={showSupplier ? 14 : 13} className="px-4 py-8 text-center text-brand-muted">{t("Nothing pending.")} 🎉</td>
+                <td colSpan={showSupplier ? 18 : 17} className="px-4 py-8 text-center text-brand-muted">{t("Nothing pending.")} 🎉</td>
               </tr>
             )}
           </tbody>
@@ -223,7 +241,7 @@ export function OpenTaskTable({ rows }: { rows: WorkloadOpenTask[] }) {
         <h2 className="text-sm font-semibold text-brand-dark">{t("Open tasks ({n})", { n: rows.length })}</h2>
         <p className="text-xs text-brand-muted">{t("Everything not done — earliest due first.")}</p>
       </div>
-      <div className="overflow-x-auto">
+      <div className="report-scroll">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">

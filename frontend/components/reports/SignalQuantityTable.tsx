@@ -71,8 +71,8 @@ export default function SignalQuantityTable({ data }: { data: WorkloadSignalQty 
             {data.count} {data.count === 1 ? "line" : "lines"} — quantity details
           </div>
           <p className="mt-0.5 text-xs text-brand-muted">
-            Buyer-wise, then supplier and PO. Invoiced = qty suppliers shipped against an invoice in
-            ASNs; Leftover = PO qty − invoiced qty.
+            Buyer-wise, then supplier and PO. Leftover = PO qty − GRN qty. Invoiced = qty suppliers
+            shipped against an invoice in ASNs.
           </p>
         </div>
         <div className="relative">
@@ -85,7 +85,7 @@ export default function SignalQuantityTable({ data }: { data: WorkloadSignalQty 
           />
         </div>
       </div>
-      <div className="overflow-x-auto">
+      <div className="report-scroll">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">
@@ -96,8 +96,8 @@ export default function SignalQuantityTable({ data }: { data: WorkloadSignalQty 
               <th className="px-3 py-2 font-semibold">Material</th>
               <th className="px-3 py-2 text-right font-semibold">PO Qty</th>
               <th className="px-3 py-2 text-right font-semibold">GRN Qty</th>
-              <th className="px-3 py-2 text-right font-semibold">Invoiced Qty</th>
-              <th className="px-4 py-2 text-right font-semibold">Leftover Qty</th>
+              <th className="px-3 py-2 text-right font-semibold">Leftover Qty</th>
+              <th className="px-4 py-2 text-right font-semibold">Invoiced Qty</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-brand-border">
@@ -118,8 +118,8 @@ export default function SignalQuantityTable({ data }: { data: WorkloadSignalQty 
                 <td className="px-4 py-2" colSpan={5}>Total ({data.count} lines)</td>
                 <td className="px-3 py-2 text-right">{fmt(t.po_qty)}</td>
                 <td className="px-3 py-2 text-right">{fmt(t.grn_qty)}</td>
-                <td className="px-3 py-2 text-right">{fmt(t.invoiced_qty)}</td>
-                <td className="px-4 py-2 text-right text-signal-red">{fmt(t.leftover_qty)}</td>
+                <td className="px-3 py-2 text-right text-signal-red">{fmt(t.leftover_qty)}</td>
+                <td className="px-4 py-2 text-right">{fmt(t.invoiced_qty)}</td>
               </tr>
             </tfoot>
           )}
@@ -142,8 +142,8 @@ function BuyerGroup({ g }: { g: Group }) {
         </td>
         <td className="px-3 py-1.5 text-right text-[11px] font-semibold">{fmt(g.po)}</td>
         <td className="px-3 py-1.5 text-right text-[11px] font-semibold">{fmt(g.grn)}</td>
-        <td className="px-3 py-1.5 text-right text-[11px] font-semibold">{fmt(g.inv)}</td>
-        <td className="px-4 py-1.5 text-right text-[11px] font-semibold">{fmt(g.left)}</td>
+        <td className="px-3 py-1.5 text-right text-[11px] font-semibold">{fmt(g.left)}</td>
+        <td className="px-4 py-1.5 text-right text-[11px] font-semibold">{fmt(g.inv)}</td>
       </tr>
       {g.rows.map((r, i) => {
         const prev = g.rows[i - 1];
@@ -170,10 +170,10 @@ function BuyerGroup({ g }: { g: Group }) {
               {fmt(r.po_qty)}{r.uom && r.po_qty != null ? <span className="ml-1 text-brand-muted">{r.uom}</span> : null}
             </td>
             <td className="px-3 py-2 text-right text-brand-dark">{fmt(r.grn_qty)}</td>
-            <td className="px-3 py-2 text-right text-brand-dark">{fmt(r.invoiced_qty)}</td>
-            <td className={`px-4 py-2 text-right font-semibold ${(r.leftover_qty ?? 0) > 0 ? "text-signal-red" : "text-brand-dark"}`}>
+            <td className={`px-3 py-2 text-right font-semibold ${(r.leftover_qty ?? 0) > 0 ? "text-signal-red" : "text-brand-dark"}`}>
               {fmt(r.leftover_qty)}
             </td>
+            <td className="px-4 py-2 text-right text-brand-dark">{fmt(r.invoiced_qty)}</td>
           </tr>
         );
       })}

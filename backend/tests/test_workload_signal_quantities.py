@@ -89,7 +89,7 @@ class SignalQuantityTests(unittest.TestCase):
         self.assertEqual(b1["buyer_emp_code"], "1010000302")
         self.assertEqual((b1["po_qty"], b1["grn_qty"]), (100.0, 40.0))
         self.assertEqual(b1["invoiced_qty"], 45.0)      # 30 + 15; cancelled/draft excluded
-        self.assertEqual(b1["leftover_qty"], 55.0)
+        self.assertEqual(b1["leftover_qty"], 60.0)      # PO 100 − GRN 40
         b2 = rows["PO-1"]
         self.assertEqual((b2["invoiced_qty"], b2["leftover_qty"]), (0.0, 10.0))  # no invoice no. / draft
         b3 = rows["PO-3"]
@@ -98,11 +98,10 @@ class SignalQuantityTests(unittest.TestCase):
         # Customer → buyer → supplier → PO order; unknown buyer last.
         self.assertEqual([r["supplier_po_no"] for r in d["rows"]], ["PO-1", "PO-2", "PO-3"])
         self.assertEqual(d["totals"], {"po_qty": 117.0, "grn_qty": 40.0,
-                                       "invoiced_qty": 45.0, "leftover_qty": 72.0})
+                                       "invoiced_qty": 45.0, "leftover_qty": 77.0})
 
     def test_leftover_never_negative(self):
-        self.db.add(AsnItem(asn_id=1, procurement_record_id=self.b2.id,
-                            material_name="x", qty_shipped=50, invoice_no="INV-9"))
+        self.b2.grn_qty = 50  # over-received
         self.db.commit()
         d = reports.workload_customer_signal_lines(name=CUST, signal="BLACK", db=self.db)
         b2 = next(r for r in d["rows"] if r["supplier_po_no"] == "PO-1")
@@ -122,7 +121,8 @@ class SignalQuantityTests(unittest.TestCase):
         self.assertIn("Black Quantities", wb.sheetnames)
         ws = wb["Black Quantities"]
         self.assertEqual(ws.max_row, 4)  # header + 3 black lines
-        self.assertEqual([c.value for c in ws[1]][7:], ["PO Qty", "GRN Qty", "Invoiced Qty", "Leftover Qty"])
+        self.assertEqual([c.value for c in ws[1]][7:],
+                         ["PO Qty", "GRN Qty", "Leftover Qty (PO - GRN)", "Invoiced Qty (ASN)"])
         # Unfiltered export is unchanged.
         resp2 = reports.workload_customer_export(name=CUST, signal=None, db=self.db)
 
@@ -130,6 +130,29 @@ class SignalQuantityTests(unittest.TestCase):
             return b"".join([c async for c in resp2.body_iterator])
         self.assertEqual(load_workbook(io.BytesIO(asyncio.run(_collect2()))).sheetnames,
                          ["Summary", "PO Lines"])
+
+    def test_pending_rows_have_buyer_and_qty(self):
+        d = reports.workload_customer_detail(name=CUST, signal="BLACK", db=self.db)
+        self.assertEqual(len(d["pending_pos"]), d["pos"]["black"])
+        row = next(x for x in d["pending_pos"] if x["supplier_po_no"] == "PO-2")
+        self.assertEqual((row["buyer_name"], row["buyer_emp_code"]), ("PRATHAMESH DIXIT", "1010000302"))
+        self.assertEqual((row["po_qty"], row["grn_qty"], row["leftover_qty"]), (100.0, 40.0, 60.0))
+
+    def test_signal_split_adds_up_to_pending(self):
+        from app.models import ProcurementRecord
+        # A pending line without a signal, and a dispatched (not pending) BLACK line.
+        self.db.add(ProcurementRecord(crm_no="C6", supplier_po_no="PO-6", material_name="m",
+                                      supplier_name="ALFA TOOLINGS", customer_name=CUST, signal=None))
+        self.db.add(ProcurementRecord(crm_no="C7", supplier_po_no="PO-7", material_name="m",
+                                      supplier_name="ALFA TOOLINGS", customer_name=CUST,
+                                      signal="BLACK", po_status="DISPATCHED"))
+        self.db.commit()
+        p = reports.workload_customer_detail(name=CUST, db=self.db)["pos"]
+        self.assertEqual(p["green"] + p["yellow"] + p["red"] + p["black"] + p["no_signal"], p["pending"])
+        self.assertEqual((p["black"], p["no_signal"]), (3, 1))  # dispatched BLACK not counted
+        d = reports.workload_customer_detail(name=CUST, signal="BLACK", db=self.db)
+        self.assertEqual(len(d["pending_pos"]), 3)
+        self.assertEqual(reports.workload_customer_signal_lines(name=CUST, signal="BLACK", db=self.db)["count"], 3)
 
     def test_admin_only(self):
         from fastapi.testclient import TestClient

@@ -232,7 +232,7 @@ export default function WorkloadReportPage() {
               />
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="report-scroll">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">
@@ -305,7 +305,7 @@ export default function WorkloadReportPage() {
               />
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="report-scroll">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">
@@ -382,7 +382,7 @@ export default function WorkloadReportPage() {
               />
             </div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="report-scroll">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-brand-border bg-subtle/60 text-left text-[10px] uppercase tracking-wider text-brand-muted">
