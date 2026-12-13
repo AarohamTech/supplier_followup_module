@@ -313,10 +313,10 @@ export default function OrdersPage() {
         </div>
       ) : (
         <>
-          {/* Scrollbar on top too, rows scroll inside the card, header stays. */}
+          {/* Sideways scrollbar only on top of the table (none at the bottom / right). */}
           <DualScroll className="card overflow-hidden">
             <table className="w-full min-w-[1080px] text-xs">
-              <thead className="sticky top-0 z-10 bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
+              <thead className="bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
                 <tr>
                   {show("customer") && <th className="px-3 py-2">Customer</th>}
                   {show("material") && <th className="px-3 py-2">Material</th>}
