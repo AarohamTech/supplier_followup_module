@@ -507,7 +507,7 @@ export default function TasksPage() {
             </div>
             </DualScroll>
           ) : (
-            // Table: sideways scrollbar only on top of the table (like Orders).
+            // Table: scrollbars on top, bottom and right; header row stays fixed (like Orders).
             <DualScroll className="card p-3" pinHeader>
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10 bg-card text-brand-muted shadow-[inset_0_-1px_0_rgb(var(--brand-border))]">

@@ -8,8 +8,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  * table itself shows no scrollbars (rows follow the normal page scroll;
  * trackpad / shift+wheel / touch still scroll it sideways).
  *
- * `pinHeader`: rows scroll inside the box (still no visible scrollbar — mouse
- * wheel / touch work) so a `sticky top-0` <thead> and the top scrollbar stay
+ * `pinHeader`: rows scroll inside the box, with scrollbars at the bottom and
+ * right as well as the top (mouse
+ * wheel / touch work too) so a `sticky top-0` <thead> and the top scrollbar stay
  * on screen while scrolling down a long list.
  */
 export default function DualScroll({
@@ -66,7 +67,7 @@ export default function DualScroll({
       </div>
       <div ref={body} onScroll={() => sync(body.current, top.current)} className={
           pinHeader
-            ? "no-scrollbar overflow-auto max-h-[calc(100vh-13rem)]"
+            ? "overflow-auto overscroll-contain max-h-[calc(100vh-13rem)]"
             : "no-scrollbar overflow-x-auto overflow-y-hidden"
         }
       >

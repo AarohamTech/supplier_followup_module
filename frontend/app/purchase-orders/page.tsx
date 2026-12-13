@@ -313,7 +313,7 @@ export default function OrdersPage() {
         </div>
       ) : (
         <>
-          {/* Sideways scrollbar only on top of the table (none at the bottom / right). */}
+          {/* Scrollbars on top, bottom and right; header row stays fixed. */}
           <DualScroll className="card overflow-hidden" pinHeader>
             <table className="w-full min-w-[1080px] text-xs">
               <thead className="sticky top-0 z-10 bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
