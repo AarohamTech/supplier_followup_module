@@ -845,6 +845,11 @@ export interface AttachmentMeta {
 
 export interface CommHubMessage {
   id: number | string;
+  /** Supplier mails only: unread for the signed-in user (per user, Gmail-style). */
+  unread?: boolean | null;
+  /** Per user: starred as Important / pinned to the top of the conversation. */
+  important?: boolean;
+  pinned?: boolean;
   procurement_record_id: number | null;
   supplier_id?: number | null;
   supplier_name?: string | null;

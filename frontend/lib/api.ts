@@ -507,6 +507,39 @@ export const api = {
     );
   },
 
+  // Mark ONE supplier mail read / unread for the caller only.
+  hubSetMessageRead: (messageId: number, read: boolean) =>
+    http<{ message_id: number; unread: boolean; changed: number }>(
+      `/api/communication-hub/messages/${messageId}/read-state?read=${read ? "true" : "false"}`,
+      { method: "POST" },
+    ),
+
+  // Star (Important) / Pin ONE mail for the caller only.
+  hubSetMessageFlags: (messageId: number, flags: { important?: boolean; pinned?: boolean }) => {
+    const q = new URLSearchParams();
+    if (flags.important !== undefined) q.set("important", String(flags.important));
+    if (flags.pinned !== undefined) q.set("pinned", String(flags.pinned));
+    return http<{ message_id: number; important: boolean; pinned: boolean }>(
+      `/api/communication-hub/messages/${messageId}/flags?${q.toString()}`,
+      { method: "POST" },
+    );
+  },
+  hubImportantSuppliers: () =>
+    http<{ supplier_name: string; important: number }[]>("/api/communication-hub/important-suppliers"),
+
+  // Gmail-style "Mark as unread" for the caller only (the thread's latest
+  // supplier mail gets the unread badge back; other users are not affected).
+  hubMarkThreadUnread: (params: { supplier_po_no?: string | null; procurement_record_id?: number | null; supplier_id?: number | null; supplier_name?: string | null; non_po_subject?: string | null }) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+    });
+    return http<{ marked: number; message_id: number; at: string }>(
+      `/api/communication-hub/thread/mark-unread?${q.toString()}`,
+      { method: "POST" },
+    );
+  },
+
   hubTasks: (params: CommHubTaskFilters = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {

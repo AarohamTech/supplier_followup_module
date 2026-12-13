@@ -91,6 +91,11 @@ class CommunicationMessage(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime)
     # Staff/employee side: when an INCOMING supplier reply was read in the hub.
     read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # True once read state for this mail is tracked per user (Gmail-style, see
+    # communication_message_reads). read_at then only means "someone opened it"
+    # (reports use that); each staff user's own unread badge comes from their
+    # row. Mails read before per-user tracking keep read_at as read-for-all.
+    read_tracked: Mapped[bool | None] = mapped_column(Boolean, default=False)
     # Supplier-portal side: when the supplier read an OUTGOING (buyer) message.
     # Tracks the opposite direction from `read_at` so the supplier portal gets
     # its own unread badge without clobbering the staff-side read state.
