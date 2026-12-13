@@ -52,6 +52,7 @@ from .routers import (
     po_view,
     po_ack,
     bridge,
+    me_tasks,
     settings as settings_router,
 )
 from .scheduler import register_all_specs, start_scheduler, stop_scheduler
@@ -169,6 +170,9 @@ app.add_middleware(TenantMiddleware)
 app.include_router(auth.router)
 app.include_router(webhooks.router)
 app.include_router(bridge.router)
+# The caller's own tasks for other apps that use H-Connect logins (staff and
+# employee accounts; the user comes only from the bearer token, read-only).
+app.include_router(me_tasks.router)
 # PO acknowledgement link from follow-up mails: public, guarded by the HMAC-signed
 # token in the URL (company schema comes from the token, not a session).
 app.include_router(po_ack.public_router)
