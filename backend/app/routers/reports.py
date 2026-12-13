@@ -27,7 +27,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models.asn import Asn
+from ..models.asn import Asn, AsnItem
 from ..models.communication_message import CommunicationMessage
 from ..models.communication_task import CommunicationTask
 from ..models.procurement import ProcurementRecord
@@ -583,6 +583,107 @@ def _customer_detail(db: Session, name: str, signal: str | None = None) -> dict[
     }
 
 
+def _num_or_none(v: Any) -> float | None:
+    return float(v) if v is not None else None
+
+
+def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any]:
+    """Customer + signal drill-down with quantities ("click the BLACK count →
+    every BLACK line with buyer, supplier, PO and PO / GRN / invoiced / leftover
+    quantities").
+
+    Line selection matches the table's signal count exactly (open lines whose
+    signal equals ``signal``), so clicking "10" lists those same 10 lines.
+    Quantities: PO qty = CRM PoQty (falls back to the line qty); GRN qty = CRM
+    GrnQty; invoiced qty = quantity suppliers shipped against an invoice in
+    submitted ASNs (drafts and cancelled ASNs excluded); leftover = PO qty −
+    invoiced qty (never below 0)."""
+    key = (name or "").strip().upper()
+    sig = (signal or "").strip().upper()
+    if not key or not sig:
+        raise HTTPException(422, "name and signal are required")
+    R = ProcurementRecord
+    clause = (func.upper(R.customer_name) == key) & open_line_clause(R) & (
+        func.upper(func.coalesce(R.signal, "")) == sig
+    )
+    if not db.scalar(select(func.count(R.id)).where(func.upper(R.customer_name) == key)):
+        raise HTTPException(404, "Customer not found")
+    recs = db.scalars(select(R).where(clause)).all()
+
+    # Buyer = the PO owner (CRM UserId → owner_emp_code) mapped to a portal user.
+    codes = {(r.owner_emp_code or "").strip() for r in recs if r.owner_emp_code}
+    buyer_names: dict[str, str] = {}
+    if codes:
+        for u in db.scalars(select(User).where(User.emp_code.in_(codes))).all():
+            code = (u.emp_code or "").strip()
+            # Prefer staff accounts over portal/employee duplicates of the code.
+            if code and (code not in buyer_names or u.role != "employee"):
+                buyer_names[code] = u.full_name or u.username or u.email
+
+    invoiced: dict[int, float] = {}
+    ids = [r.id for r in recs]
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        for rid, total in db.execute(
+            select(AsnItem.procurement_record_id, func.sum(AsnItem.qty_shipped))
+            .join(Asn, Asn.id == AsnItem.asn_id)
+            .where(
+                AsnItem.procurement_record_id.in_(chunk),
+                func.coalesce(AsnItem.invoice_no, "") != "",
+                func.upper(Asn.status).notin_(("DRAFT", "CANCELLED")),
+            )
+            .group_by(AsnItem.procurement_record_id)
+        ).all():
+            invoiced[rid] = float(total or 0)
+
+    rows: list[dict[str, Any]] = []
+    for r in recs:
+        code = (r.owner_emp_code or "").strip() or None
+        po_qty = _num_or_none(r.po_qty if r.po_qty is not None else r.qty)
+        inv = invoiced.get(r.id, 0.0)
+        rows.append({
+            "procurement_record_id": r.id,
+            "customer_name": r.customer_name,
+            "buyer_name": buyer_names.get(code or "") or None,
+            "buyer_emp_code": code,
+            "supplier_name": r.supplier_name,
+            "supplier_po_no": r.supplier_po_no,
+            "material_name": r.material_name,
+            "uom": r.uom,
+            "signal": r.signal,
+            "po_qty": po_qty,
+            "grn_qty": _num_or_none(r.grn_qty),
+            "invoiced_qty": inv,
+            "leftover_qty": max((po_qty or 0.0) - inv, 0.0) if po_qty is not None else None,
+        })
+    # Customer-wise → buyer-wise → supplier-wise → PO-wise.
+    rows.sort(key=lambda x: (
+        (x["customer_name"] or "").upper(),
+        (x["buyer_name"] or x["buyer_emp_code"] or "~").upper(),
+        (x["supplier_name"] or "").upper(),
+        x["supplier_po_no"] or "",
+        (x["material_name"] or "").upper(),
+    ))
+
+    def _total(k: str) -> float:
+        return round(sum(x[k] or 0 for x in rows), 3)
+
+    return {
+        "customer_name": (name or "").strip(),
+        "signal": sig,
+        "count": len(rows),
+        "totals": {k: _total(k) for k in ("po_qty", "grn_qty", "invoiced_qty", "leftover_qty")},
+        "rows": rows,
+    }
+
+
+@router.get("/workload/customer-detail/signal-lines")
+def workload_customer_signal_lines(
+    name: str, signal: str = "BLACK", db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return _signal_quantity_lines(db, name, signal)
+
+
 @router.get("/workload/users/{user_id}")
 def workload_user_detail(user_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     return _user_detail(db, user_id)
@@ -806,6 +907,16 @@ def workload_customer_export(
     ])
     _add_sheet(wb, "PO Lines", _PENDING_PO_HEADERS,
                _pending_po_sheet_rows(d["pending_pos"]))
+    if d["signal_filter"]:
+        q = _signal_quantity_lines(db, name, d["signal_filter"])
+        _add_sheet(
+            wb, f'{d["signal_filter"].title()} Quantities',
+            ["Customer", "Buyer", "Buyer Code", "Supplier", "PO No.", "Material", "UOM",
+             "PO Qty", "GRN Qty", "Invoiced Qty", "Leftover Qty"],
+            [[x["customer_name"], x["buyer_name"], x["buyer_emp_code"], x["supplier_name"],
+              x["supplier_po_no"], x["material_name"], x["uom"], x["po_qty"], x["grn_qty"],
+              x["invoiced_qty"], x["leftover_qty"]] for x in q["rows"]],
+        )
     slug = "".join(
         ch for ch in (d["customer_name"] or "customer") if ch.isalnum() or ch in " -_"
     ).strip().replace(" ", "-")[:40]

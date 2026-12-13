@@ -467,6 +467,31 @@ export interface WorkloadCustomerDetail {
   pending_pos: WorkloadPendingPo[];
 }
 
+/** One line of the customer + signal quantity drill-down (Workload → By customer → click a count). */
+export interface WorkloadSignalQtyLine {
+  procurement_record_id: number;
+  customer_name?: string | null;
+  buyer_name?: string | null;
+  buyer_emp_code?: string | null;
+  supplier_name?: string | null;
+  supplier_po_no: string;
+  material_name?: string | null;
+  uom?: string | null;
+  signal?: string | null;
+  po_qty?: number | null;
+  grn_qty?: number | null;
+  invoiced_qty: number;
+  leftover_qty?: number | null;
+}
+
+export interface WorkloadSignalQty {
+  customer_name: string;
+  signal: string;
+  count: number;
+  totals: { po_qty: number; grn_qty: number; invoiced_qty: number; leftover_qty: number };
+  rows: WorkloadSignalQtyLine[];
+}
+
 export interface WorkloadReport {
   overall: {
     pos: WorkloadPoStats;

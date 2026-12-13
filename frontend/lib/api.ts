@@ -34,6 +34,7 @@ import type {
   WorkloadSupplierDetail,
   WorkloadUserDetail,
   WorkloadCustomerDetail,
+  WorkloadSignalQty,
   PoCancelRequestRow,
   CommunicationDashboard,
   PortalTaskDashboard,
@@ -1094,6 +1095,10 @@ export const api = {
   workloadCustomerDetail: (name: string, signal?: string) =>
     http<WorkloadCustomerDetail>(
       `/api/reports/workload/customer-detail?name=${encodeURIComponent(name)}${signal ? `&signal=${encodeURIComponent(signal)}` : ""}`,
+    ),
+  workloadCustomerSignalLines: (name: string, signal: string) =>
+    http<WorkloadSignalQty>(
+      `/api/reports/workload/customer-detail/signal-lines?name=${encodeURIComponent(name)}&signal=${encodeURIComponent(signal)}`,
     ),
   workloadExportUrl: () => `/api/reports/workload/export`,
   workloadUserExportUrl: (userId: number) => `/api/reports/workload/users/${userId}/export`,
