@@ -66,6 +66,54 @@ class CreateRequestTests(unittest.TestCase):
             self.assertEqual(req.line_ids, [a1.id, a2.id, b1.id])
             self.assertEqual(req.send_status, "FAILED")
 
+    def test_erp_payload_preview_sends_nothing(self):
+        with _temp_db() as db:
+            a1 = _po(db, crm="A1", po="PO1")
+            b1 = _po(db, crm="B1", po="PO2")
+            res = pcs.create_cancel_request(
+                db, line_ids=[a1.id, b1.id], created_by="E1", remark="rate issue",
+            )
+            req = db.query(PoCancelRequest).one()
+            attempts = req.send_attempts
+            body = pcs.preview_erp_payload(db, res["request_id"])
+            self.assertEqual({ln["RequestId"] for ln in body["Lines"]}, {res["request_id"]})
+            self.assertEqual({ln["Remark"] for ln in body["Lines"]}, {"rate issue"})
+            lines = body["Lines"]
+            self.assertEqual(sorted(ln["LineId"] for ln in lines), sorted([a1.id, b1.id]))
+            for ln in lines:
+                for key in pcs.REQUIRED_LINE_KEYS:
+                    self.assertIn(key, ln)
+            self.assertEqual(db.get(PoCancelRequest, req.id).send_attempts, attempts)
+            with self.assertRaises(pcs.CancelRequestError) as ctx:
+                pcs.preview_erp_payload(db, "HC-CXL-NOPE")
+            self.assertEqual(ctx.exception.status, 404)
+
+    def test_erp_lines_lists_every_request_line_flat(self):
+        with _temp_db() as db:
+            a1 = _po(db, crm="A1", po="PO1")
+            a2 = _po(db, crm="A2", po="PO1")
+            b1 = _po(db, crm="B1", po="PO2")
+            r1 = pcs.create_cancel_request(db, line_ids=[a1.id, a2.id], created_by="E1", remark="r1")
+            r2 = pcs.create_cancel_request(db, line_ids=[b1.id], created_by="E1", remark="r2")
+            pcs.apply_erp_decision(db, request_id=r2["request_id"], lines=[
+                {"LineId": b1.id, "Status": "REJECTED", "Remark": "no"}])
+
+            pending = pcs.erp_lines(db)
+            self.assertEqual(pending["total"], 2)
+            self.assertEqual({ln["RequestId"] for ln in pending["lines"]}, {r1["request_id"]})
+            ln = pending["lines"][0]
+            for key in ("RequestId", "PoNo", "LineId", "Remark", "Status", *pcs.REQUIRED_LINE_KEYS):
+                self.assertIn(key, ln)
+            self.assertNotIn("CrmFields", ln)
+            self.assertNotIn("Pos", ln)
+
+            everything = pcs.erp_lines(db, status=None, include_crm_fields=True)
+            self.assertEqual(everything["total"], 3)
+            rejected = [x for x in everything["lines"] if x["LineId"] == b1.id][0]
+            self.assertEqual((rejected["Status"], rejected["DecisionRemark"]), ("REJECTED", "no"))
+            self.assertIn("CrmFields", rejected)
+            self.assertEqual(pcs.erp_lines(db, status="REJECTED")["total"], 1)
+
     def test_per_line_remark_overrides_the_request_remark(self):
         with _temp_db() as db:
             a = _po(db, crm="A1")

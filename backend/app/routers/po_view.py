@@ -254,6 +254,19 @@ def resend_unsent_cancel_requests(db: Session = Depends(get_db)) -> dict:
     return po_cancel_service.resend_unsent_requests(db)
 
 
+@router.get("/cancel-requests/erp-lines", dependencies=[Depends(require_admin)])
+def cancel_request_erp_lines(
+    status: str = Query(default="PENDING", pattern="(?i)^(PENDING|CANCELLED|REJECTED|ALL)$"),
+    include_crm_fields: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict:
+    """All cancel-request lines of this company in one flat list, with the ERP
+    field names (RequestId, PoNo, CustMaterialCode, PoMaterialCode, RefTrnNo ...).
+    Nothing is sent. Declared before /{request_id} so "erp-lines" is not an id."""
+    want = None if status.upper() == "ALL" else status
+    return po_cancel_service.erp_lines(db, status=want, include_crm_fields=include_crm_fields)
+
+
 @router.get("/cancel-requests/{request_id}", dependencies=[Depends(require_admin)])
 def cancel_request_detail(request_id: str, db: Session = Depends(get_db)) -> dict:
     """One request: what was sent, the ERP acknowledgement and each line's decision."""
@@ -261,6 +274,15 @@ def cancel_request_detail(request_id: str, db: Session = Depends(get_db)) -> dic
     if detail is None:
         raise HTTPException(404, f"Unknown RequestId {request_id}")
     return detail
+
+
+@router.get("/cancel-requests/{request_id}/erp-payload", dependencies=[Depends(require_admin)])
+def cancel_request_erp_payload(request_id: str, db: Session = Depends(get_db)) -> dict:
+    """The exact JSON body H-Connect POSTs to the ERP for this request (nothing is sent)."""
+    try:
+        return po_cancel_service.preview_erp_payload(db, request_id)
+    except po_cancel_service.CancelRequestError as exc:
+        raise _cancel_http(exc) from exc
 
 
 @router.post("/cancel-requests/{request_id}/resend", dependencies=[Depends(require_admin)])

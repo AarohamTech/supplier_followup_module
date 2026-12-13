@@ -22,7 +22,7 @@ H-Connect                                              ERP
 ─────────                                              ───
 POST /api/login ───────────────────────────────────▶   token
 POST /api/crm/PoCancelRequest ─────────────────────▶   (stores request)
-     (POs + material lines + remark + created by)
+     (flat list of material lines + remark + created by)
                  ◀───────────────────────────────────  { "Status": "RECEIVED" }
 
         … ERP approves or rejects in its own process …
@@ -47,167 +47,118 @@ Content-Type: application/json
 
 ### Sample: PO 000449 cancelled in full (2 lines), and 1 line of PO 000512
 
+The body is a flat list: **one entry per material line**, and every entry carries
+all the request, PO and line fields. There is no nesting.
+
 ```json
 {
-  "RequestId": "HC-CXL-20261213-00007",
-  "CompanyId": "102",
-  "CreatedBy": "1010000028",
-  "CreatedByName": "Ninad Pawar",
-  "CreatedAt": "2026-12-13T10:00:00Z",
-  "Remark": "Customer order cancelled",
-  "Pos": [
+  "Lines": [
     {
+      "RequestId": "HC-CXL-20261213-00007",
+      "CompanyId": "102",
+      "CreatedBy": "1010000028",
+      "CreatedByName": "Ninad Pawar",
+      "CreatedAt": "2026-12-13T10:00:00Z",
+      "Remark": "Customer order cancelled",
       "PoNo": "000449",
       "PoShortRefTrnNo": "2627-001703",
       "PoRefTrnNo": "118262770111005059",
       "SupplierName": "VEDANT TOOLS PVT LTD",
       "PoDate": "2026-06-14",
       "CancelType": "FULL",
-      "Lines": [
-        {
-          "LineId": 4821,
-          "CustMaterialCode": 1011313343,
-          "PoMaterialCode": 1011325383,
-          "RefTrnNo": "119262770111000130",
-          "MaterialName": "BLIND SLEEVE 70 X 100",
-          "Uom": "NOS",
-          "Qty": 1800,
-          "CancelRemark": "Customer order cancelled",
-          "CrmFields": {
-            "CRMNo": "2627-001703",
-            "PoNo": "000449",
-            "PoShortRefTrnNo": "2627-001703",
-            "PoRefTrnNo": "118262770111005059",
-            "PoRefTrnDate": "2026-06-14",
-            "PoLongName": "VEDANT TOOLS PVT LTD",
-            "PoStatus": "APPROVED",
-            "PoType": "LOCAL",
-            "MaterialName": "BLIND SLEEVE 70 X 100",
-            "MaterialUom": "NOS",
-            "Quantity": 1800,
-            "PoQty": 1800,
-            "GrnQty": 0,
-            "PendQty": 1800,
-            "Rate": 42.5,
-            "ShipmentDate": "2026-07-10",
-            "LongName": "SHRIRAM FOUNDRY PVT LTD - DEWAS",
-            "RefTrnNo": "119262770111000130",
-            "RefTrnDate": "2026-06-10",
-            "UserId": "1010000028"
-          }
-        },
-        {
-          "LineId": 4822,
-          "CustMaterialCode": 1011313350,
-          "PoMaterialCode": 1011325390,
-          "RefTrnNo": "119262770111000130",
-          "MaterialName": "BLIND SLEEVE 50 X 80",
-          "Uom": "NOS",
-          "Qty": 1200,
-          "CancelRemark": "Customer order cancelled",
-          "CrmFields": {
-            "CRMNo": "2627-001703",
-            "PoNo": "000449",
-            "PoShortRefTrnNo": "2627-001703",
-            "PoRefTrnNo": "118262770111005059",
-            "PoRefTrnDate": "2026-06-14",
-            "PoLongName": "VEDANT TOOLS PVT LTD",
-            "PoStatus": "APPROVED",
-            "PoType": "LOCAL",
-            "MaterialName": "BLIND SLEEVE 50 X 80",
-            "MaterialUom": "NOS",
-            "Quantity": 1200,
-            "PoQty": 1200,
-            "GrnQty": 0,
-            "PendQty": 1200,
-            "Rate": 31.0,
-            "ShipmentDate": "2026-07-10",
-            "LongName": "SHRIRAM FOUNDRY PVT LTD - DEWAS",
-            "RefTrnNo": "119262770111000130",
-            "RefTrnDate": "2026-06-10",
-            "UserId": "1010000028"
-          }
-        }
-      ]
+      "LineId": 4821,
+      "CustMaterialCode": 1011313343,
+      "PoMaterialCode": 1011325383,
+      "RefTrnNo": "119262770111000130",
+      "MaterialName": "BLIND SLEEVE 70 X 100",
+      "Uom": "NOS",
+      "Qty": 1800.0,
+      "CancelRemark": "Customer order cancelled",
+      "Status": "PENDING",
+      "DecisionRemark": null
     },
     {
+      "RequestId": "HC-CXL-20261213-00007",
+      "CompanyId": "102",
+      "CreatedBy": "1010000028",
+      "CreatedByName": "Ninad Pawar",
+      "CreatedAt": "2026-12-13T10:00:00Z",
+      "Remark": "Customer order cancelled",
+      "PoNo": "000449",
+      "PoShortRefTrnNo": "2627-001703",
+      "PoRefTrnNo": "118262770111005059",
+      "SupplierName": "VEDANT TOOLS PVT LTD",
+      "PoDate": "2026-06-14",
+      "CancelType": "FULL",
+      "LineId": 4822,
+      "CustMaterialCode": 1011313350,
+      "PoMaterialCode": 1011325390,
+      "RefTrnNo": "119262770111000130",
+      "MaterialName": "BLIND SLEEVE 50 X 80",
+      "Uom": "NOS",
+      "Qty": 1200.0,
+      "CancelRemark": "Customer order cancelled",
+      "Status": "PENDING",
+      "DecisionRemark": null
+    },
+    {
+      "RequestId": "HC-CXL-20261213-00007",
+      "CompanyId": "102",
+      "CreatedBy": "1010000028",
+      "CreatedByName": "Ninad Pawar",
+      "CreatedAt": "2026-12-13T10:00:00Z",
+      "Remark": "Customer order cancelled",
       "PoNo": "000512",
       "PoShortRefTrnNo": "2627-001788",
       "PoRefTrnNo": "118262770111005144",
       "SupplierName": "SAI ENGINEERING WORKS",
       "PoDate": "2026-07-02",
       "CancelType": "PARTIAL",
-      "Lines": [
-        {
-          "LineId": 5310,
-          "CustMaterialCode": 1011320019,
-          "PoMaterialCode": 1011304822,
-          "RefTrnNo": "119262770111000412",
-          "MaterialName": "MS FLANGE 150 NB",
-          "Uom": "NOS",
-          "Qty": 40,
-          "CancelRemark": "Wrong size ordered",
-          "CrmFields": {
-            "CRMNo": "2627-001788",
-            "PoNo": "000512",
-            "PoShortRefTrnNo": "2627-001788",
-            "PoRefTrnNo": "118262770111005144",
-            "PoRefTrnDate": "2026-07-02",
-            "PoLongName": "SAI ENGINEERING WORKS",
-            "PoStatus": "APPROVED",
-            "PoType": "LOCAL",
-            "MaterialName": "MS FLANGE 150 NB",
-            "MaterialUom": "NOS",
-            "Quantity": 40,
-            "PoQty": 40,
-            "GrnQty": 0,
-            "PendQty": 40,
-            "Rate": 410.0,
-            "ShipmentDate": "2026-07-25",
-            "LongName": null,
-            "RefTrnNo": null,
-            "RefTrnDate": null,
-            "UserId": "1010000028"
-          }
-        }
-      ]
+      "LineId": 5310,
+      "CustMaterialCode": 1011320019,
+      "PoMaterialCode": 1011304822,
+      "RefTrnNo": "119262770111000412",
+      "MaterialName": "MS FLANGE 150 NB",
+      "Uom": "NOS",
+      "Qty": 40.0,
+      "CancelRemark": "Wrong size ordered",
+      "Status": "PENDING",
+      "DecisionRemark": null
     }
   ]
 }
 ```
 
-### Request fields
+### Fields (on every line)
 
 | Field | Type | Notes |
 |---|---|---|
-| `RequestId` | string | Unique ID for this request, generated by H-Connect, format `HC-CXL-YYYYMMDD-NNNNN`. **Send it back in the notification.** |
+| `RequestId` | string | Unique ID for this request, generated by H-Connect, format `HC-CXL-YYYYMMDD-NNNNN`. Same on every line of one request. **Send it back in the notification.** |
 | `CompanyId` | string | ERP company / desk ID, e.g. `102`. |
 | `CreatedBy` | string | Employee code of the person who raised the request (email for admin users without one). |
-| `CreatedByName` | string | That person's name. |
+| `CreatedByName` | string | That person's name. May be null for older requests. |
 | `CreatedAt` | string | UTC timestamp, ISO 8601. |
 | `Remark` | string | Reason for the whole request. Max 500 characters. |
-| `Pos[]` | array | One entry per PO. At least one. |
-| `Pos[].PoNo` | string | CRM PO number. **Repeats across suppliers**, so read it together with `SupplierName` / `PoShortRefTrnNo`. |
-| `Pos[].PoShortRefTrnNo` | string | Supplier PO document number. |
-| `Pos[].PoRefTrnNo` | string | PO transaction number. |
-| `Pos[].SupplierName` | string | Supplier name. |
-| `Pos[].PoDate` | string | Supplier PO date, `YYYY-MM-DD`. |
-| `Pos[].CancelType` | string | `FULL`: every line of the PO is listed. `PARTIAL`: only some lines are listed. |
-| `Pos[].Lines[]` | array | Material lines to cancel under this PO. At least one. |
-| `Lines[].LineId` | number | **H-Connect's ID for this line. Send it back in the notification.** It tells us exactly which line was approved or rejected. |
-| `Lines[].CustMaterialCode` | number | **Required.** Customer material code (CRM `CustMaterialCode`). |
-| `Lines[].PoMaterialCode` | number | **Required.** PO material code (CRM `PoMaterialCode`). |
-| `Lines[].RefTrnNo` | string | **Required.** Customer-order transaction number (CRM `RefTrnNo`). |
-| `Lines[].MaterialName` | string | Material name, for reading. |
-| `Lines[].Uom` | string | Unit. |
-| `Lines[].Qty` | number | Line quantity. |
-| `Lines[].CancelRemark` | string | Reason for this line. Max 500 characters. Defaults to the overall `Remark`. |
-| `Lines[].CrmFields` | object | **Every field of this material line, exactly as `GetPendingUserDesk` returned it**, using the ERP's own field names. Use any of them to find the line in the ERP (TrnNo, SiNo, DocType, …). The sample shows a subset; real requests carry every field. |
+| `PoNo` | string | CRM PO number. **Repeats across suppliers**, so read it together with `SupplierName` / `PoShortRefTrnNo`. |
+| `PoShortRefTrnNo` | string | Supplier PO document number. |
+| `PoRefTrnNo` | string | PO transaction number. |
+| `SupplierName` | string | Supplier name. |
+| `PoDate` | string | Supplier PO date, `YYYY-MM-DD`. |
+| `CancelType` | string | `FULL`: every open line of this PO is in the request. `PARTIAL`: only some lines are. |
+| `LineId` | number | **H-Connect's ID for this line. Send it back in the notification.** It tells us exactly which line was approved or rejected. |
+| `CustMaterialCode` | number | **Required.** Customer material code (CRM `CustMaterialCode`). |
+| `PoMaterialCode` | number | **Required.** PO material code (CRM `PoMaterialCode`). |
+| `RefTrnNo` | string | **Required.** Customer-order transaction number (CRM `RefTrnNo`). |
+| `MaterialName` | string | Material name, for reading. |
+| `Uom` | string | Unit. |
+| `Qty` | number | Line quantity. |
+| `CancelRemark` | string | Reason for this line. Max 500 characters. Defaults to the overall `Remark`. |
+| `Status` | string | Always `PENDING` in a request. |
+| `DecisionRemark` | string | Always null in a request. |
 
-`CustMaterialCode`, `PoMaterialCode` and `RefTrnNo` are sent both as line fields
-and inside `CrmFields`. Together with `PoNo` they identify the material line in
-the ERP. Only lines whose PO has been generated can be cancelled, so
-`PoMaterialCode` is always set.
+`CustMaterialCode`, `PoMaterialCode` and `RefTrnNo`, together with `PoNo`,
+identify the material line in the ERP. Only lines whose PO has been generated
+can be cancelled, so `PoMaterialCode` is always set.
 
 The whole line is cancelled; partial quantities are not supported. Each `LineId`
 appears only once per request. Maximum 500 lines per request.

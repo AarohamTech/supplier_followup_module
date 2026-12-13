@@ -9,9 +9,10 @@
    REJECTED -> ``REJECTED`` with the ERP's remark. Nothing is cancelled in
    H-Connect without the ERP's APPROVED.
 
-Each line in the request carries ``LineId`` (our ProcurementRecord id, echoed back
-by the ERP), the ERP's matching keys and, in ``CrmFields``, every field the CRM
-desk feed gave us for that line (``ProcurementRecord.crm_raw``).
+The request body is ``{"Lines": [...]}``: one flat entry per material line with
+the request fields (RequestId, Remark ...), the PO fields (PoNo, CancelType ...)
+and the line fields (``LineId`` - our ProcurementRecord id, echoed back by the
+ERP - and the ERP's matching keys CustMaterialCode, PoMaterialCode, RefTrnNo).
 """
 from __future__ import annotations
 
@@ -191,6 +192,57 @@ def resend_cancel_request(db: Session, request_id: str) -> dict[str, Any]:
     if not rows:
         raise CancelRequestError(409, "No line of this request is still pending")
     return {"request_id": req.request_id, "external": send_cancel_request(db, req, rows)}
+
+
+def preview_erp_payload(db: Session, request_id: str) -> dict[str, Any]:
+    """The exact body a (re)send would POST to the ERP for this request, built
+    without sending anything: its still-pending lines, or all lines once decided."""
+    req = get_request(db, request_id)
+    if req is None:
+        raise CancelRequestError(404, f"Unknown RequestId {request_id}")
+    lines = _request_lines(db, req)
+    rows = [
+        r for r in lines
+        if _up(r.cancellation_status) == PENDING and r.cancel_request_id == req.request_id
+    ] or lines
+    return build_cancel_payload(db, req, rows, company_id=_preview_company_id(db, req.company_id))
+
+
+def _preview_company_id(db: Session, fallback: str | None) -> str | None:
+    try:
+        from .crm_config import get_current_crm_config
+
+        cfg = get_current_crm_config(db)
+        if cfg is not None:
+            return cfg.desk_id
+    except Exception:  # noqa: BLE001 - preview only; fall back to the stored company
+        log.warning("PO cancel preview: could not resolve CRM config", exc_info=True)
+    return fallback
+
+
+def erp_lines(
+    db: Session, *, status: str | None = PENDING, include_crm_fields: bool = False
+) -> dict[str, Any]:
+    """Every cancel-request line as one flat list, in the ERP field names: the
+    request and PO fields are repeated on each line. ``status`` filters on the
+    line's current cancellation status (None = all). Nothing is sent."""
+    want = _up(status) if status else None
+    reqs = db.scalars(select(PoCancelRequest).order_by(PoCancelRequest.id)).all()
+    company = _preview_company_id(db, None)
+    out: list[dict[str, Any]] = []
+    for req in reqs:
+        rows = [
+            r for r in _request_lines(db, req)
+            if r.cancel_request_id == req.request_id
+            and (want is None or _up(r.cancellation_status) == want)
+        ]
+        if not rows:
+            continue
+        out.extend(build_cancel_payload(
+            db, req, rows, company_id=company or req.company_id,
+            include_crm_fields=include_crm_fields,
+        )["Lines"])
+    return {"total": len(out), "status": want or "ALL", "lines": out}
 
 
 def resend_unsent_requests(db: Session) -> dict[str, Any]:
@@ -455,15 +507,15 @@ def _required_line_fields(rec: ProcurementRecord, crm_fields: dict[str, Any]) ->
 
 
 def _line_payload(r: ProcurementRecord) -> dict[str, Any]:
-    crm_fields = crm_fields_for(r)
     return {
         "LineId": r.id,
-        **_required_line_fields(r, crm_fields),
+        **_required_line_fields(r, crm_fields_for(r)),
         "MaterialName": r.material_name,
         "Uom": r.uom,
         "Qty": _num(r.qty),
         "CancelRemark": r.cancel_remark,
-        "CrmFields": crm_fields,
+        "Status": r.cancellation_status,
+        "DecisionRemark": r.cancel_decision_remark,
     }
 
 
@@ -487,40 +539,45 @@ def build_cancel_payload(
     rows: list[ProcurementRecord],
     *,
     company_id: str | None,
+    include_crm_fields: bool = False,
 ) -> dict[str, Any]:
-    """The ERP cancel request body: the request header, then one entry per PO
-    with its lines. ``CancelType`` is FULL when every open line of the PO is in
-    the request, else PARTIAL."""
-    groups: dict[tuple[str, str], list[ProcurementRecord]] = {}
-    for r in rows:
-        groups.setdefault(_po_key(r), []).append(r)
-
-    pos = []
-    for lines in groups.values():
-        first = lines[0]
-        sent = {r.id for r in lines}
-        full = _open_line_ids_of_po(db, first.supplier_po_no, first.supplier_name) <= sent
-        trn = next((r.po_trn_no for r in lines if r.po_trn_no), None)
-        pos.append({
-            "PoNo": first.supplier_po_no,
-            "PoShortRefTrnNo": next((r.po_short_ref for r in lines if r.po_short_ref), None),
-            "PoRefTrnNo": str(trn) if trn is not None else None,
-            "SupplierName": first.supplier_name,
-            "PoDate": _date_iso(first.supplier_date),
-            "CancelType": "FULL" if full else "PARTIAL",
-            "Lines": [_line_payload(r) for r in lines],
-        })
-
+    """The ERP cancel request body: ``{"Lines": [...]}``, one flat entry per
+    material line carrying the request, PO and line fields together.
+    ``CancelType`` is FULL when every open line of the PO is in the request,
+    else PARTIAL."""
     created = req.created_at or _utcnow()
-    return {
+    head = {
         "RequestId": req.request_id,
         "CompanyId": company_id,
         "CreatedBy": req.created_by,
         "CreatedByName": req.created_by_name,
         "CreatedAt": created.replace(microsecond=0).isoformat() + "Z",
         "Remark": req.remark,
-        "Pos": pos,
     }
+    groups: dict[tuple[str, str], list[ProcurementRecord]] = {}
+    for r in rows:
+        groups.setdefault(_po_key(r), []).append(r)
+
+    out: list[dict[str, Any]] = []
+    for lines in groups.values():
+        first = lines[0]
+        sent = {r.id for r in lines}
+        full = _open_line_ids_of_po(db, first.supplier_po_no, first.supplier_name) <= sent
+        trn = next((r.po_trn_no for r in lines if r.po_trn_no), None)
+        po = {
+            "PoNo": first.supplier_po_no,
+            "PoShortRefTrnNo": next((r.po_short_ref for r in lines if r.po_short_ref), None),
+            "PoRefTrnNo": str(trn) if trn is not None else None,
+            "SupplierName": first.supplier_name,
+            "PoDate": _date_iso(first.supplier_date),
+            "CancelType": "FULL" if full else "PARTIAL",
+        }
+        for r in lines:
+            line = {**head, **po, **_line_payload(r)}
+            if include_crm_fields:
+                line["CrmFields"] = crm_fields_for(r)
+            out.append(line)
+    return {"Lines": out}
 
 
 # ── ERP decision (webhook) ───────────────────────────────────────────────────

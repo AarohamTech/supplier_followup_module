@@ -155,6 +155,14 @@ class OrdersAccessTests(unittest.TestCase):
         self.as_user(self.user)
         self.assertEqual(self.client.get("/api/po-view/cancel-requests/HC-CXL-X").status_code, 403)
         self.assertEqual(self.client.post("/api/po-view/cancel-requests/HC-CXL-X/resend").status_code, 403)
+        self.assertEqual(self.client.get("/api/po-view/cancel-requests/HC-CXL-X/erp-payload").status_code, 403)
+        self.assertEqual(self.client.get("/api/po-view/cancel-requests/erp-lines").status_code, 403)
+
+    def test_admin_gets_erp_lines_not_a_request_lookup(self):
+        r = self.client.get("/api/po-view/cancel-requests/erp-lines?status=all")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("lines", r.json())
+        self.assertEqual(self.client.get("/api/po-view/cancel-requests/erp-lines?status=bogus").status_code, 422)
 
     def test_manager_can_cancel_assigned_supplier_line(self):
         self.as_user(self.manager)
