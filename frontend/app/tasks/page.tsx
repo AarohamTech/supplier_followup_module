@@ -508,9 +508,9 @@ export default function TasksPage() {
             </DualScroll>
           ) : (
             // Table: sideways scrollbar only on top of the table (like Orders).
-            <DualScroll className="card p-3">
+            <DualScroll className="card p-3" pinHeader>
               <table className="w-full text-xs">
-                <thead className="text-brand-muted border-b border-brand-border">
+                <thead className="sticky top-0 z-10 bg-card text-brand-muted shadow-[inset_0_-1px_0_rgb(var(--brand-border))]">
                   <tr className="text-left">
                     <th className="py-2 pr-3">{t("Title")}</th>
                     <th className="py-2 pr-3">{t("Source")}</th>
