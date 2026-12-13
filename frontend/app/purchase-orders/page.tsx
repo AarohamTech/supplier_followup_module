@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { fmtQtyUom } from "@/lib/format";
 import type { OrderLine } from "@/lib/types";
 import PageHeader from "@/components/layout/PageHeader";
+import DualScroll from "@/components/ui/DualScroll";
 import Pager from "@/components/ui/Pager";
 
 const SIZE = 50;
@@ -312,9 +313,10 @@ export default function OrdersPage() {
         </div>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          {/* Scrollbar on top too, rows scroll inside the card, header stays. */}
+          <DualScroll className="card overflow-hidden">
             <table className="w-full min-w-[1080px] text-xs">
-              <thead className="bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
+              <thead className="sticky top-0 z-10 bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
                 <tr>
                   {show("customer") && <th className="px-3 py-2">Customer</th>}
                   {show("material") && <th className="px-3 py-2">Material</th>}
@@ -445,7 +447,7 @@ export default function OrdersPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </DualScroll>
           <Pager page={page} size={SIZE} total={total} onPage={setPage} unit="lines" />
         </>
       )}
