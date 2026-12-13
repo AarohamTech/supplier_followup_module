@@ -7,8 +7,20 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  * can scroll sideways without first going to the bottom of a long list. The
  * table itself shows no scrollbars (rows follow the normal page scroll;
  * trackpad / shift+wheel / touch still scroll it sideways).
+ *
+ * `pinHeader`: rows scroll inside the box (still no visible scrollbar — mouse
+ * wheel / touch work) so a `sticky top-0` <thead> and the top scrollbar stay
+ * on screen while scrolling down a long list.
  */
-export default function DualScroll({ children, className = "" }: { children: ReactNode; className?: string }) {
+export default function DualScroll({
+  children,
+  className = "",
+  pinHeader = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  pinHeader?: boolean;
+}) {
   const top = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -52,7 +64,12 @@ export default function DualScroll({ children, className = "" }: { children: Rea
       >
         <div style={{ width, height: 1 }} />
       </div>
-      <div ref={body} onScroll={() => sync(body.current, top.current)} className="no-scrollbar overflow-x-auto overflow-y-hidden">
+      <div ref={body} onScroll={() => sync(body.current, top.current)} className={
+          pinHeader
+            ? "no-scrollbar overflow-auto max-h-[calc(100vh-13rem)]"
+            : "no-scrollbar overflow-x-auto overflow-y-hidden"
+        }
+      >
         {children}
       </div>
     </div>
