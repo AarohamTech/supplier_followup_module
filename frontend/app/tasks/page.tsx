@@ -50,6 +50,7 @@ import {
   type QuickFilter,
   type TaskAttachmentAdapter,
 } from "@/components/tasks/board";
+import DualScroll from "@/components/ui/DualScroll";
 import type {
   CommunicationTask,
   TaskActivity,
@@ -476,7 +477,9 @@ export default function TasksPage() {
       <div className="flex flex-col gap-3 xl:flex-row xl:items-start">
         <div className="min-w-0 flex-1">
           {view === "kanban" ? (
-            <div className="flex gap-3 overflow-x-auto pb-3">
+            // Board: the sideways scrollbar is on top (like Orders), not at the bottom.
+            <DualScroll>
+            <div className="flex gap-3 pb-3">
               {board.visible.map((col) => {
                 const list = grouped.get(col.key) ?? [];
                 return (
@@ -502,8 +505,10 @@ export default function TasksPage() {
                 );
               })}
             </div>
+            </DualScroll>
           ) : (
-            <div className="card p-3 overflow-x-auto">
+            // Table: sideways scrollbar only on top of the table (like Orders).
+            <DualScroll className="card p-3">
               <table className="w-full text-xs">
                 <thead className="text-brand-muted border-b border-brand-border">
                   <tr className="text-left">
@@ -559,7 +564,7 @@ export default function TasksPage() {
                   )}
                 </tbody>
               </table>
-            </div>
+            </DualScroll>
           )}
         </div>
 
