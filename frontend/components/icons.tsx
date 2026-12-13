@@ -714,3 +714,14 @@ export const Wand2 = make(
 
 /** lucide-compatible type for icon props in nav item lists and the like. */
 export type LucideIcon = ReturnType<typeof make>;
+export const Star = make(
+  "Star",
+  <path d="m12 3.8 2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5 2.7.9-5.6-4-3.9 5.6-.8L12 3.8Z" />,
+);
+export const Pin = make(
+  "Pin",
+  <>
+    <path d="M9 4.5h6M10 4.5v5.2L7 13.5h10l-3-3.8V4.5" />
+    <path d="M12 13.5v6" />
+  </>,
+);

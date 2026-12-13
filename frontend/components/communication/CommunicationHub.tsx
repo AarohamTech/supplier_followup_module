@@ -46,8 +46,12 @@ import {
   Info,
   Loader2,
   Mail,
+  MailCheck,
+  Check,
   MessagesSquare,
   MoreHorizontal,
+  Pin,
+  Star,
   Package,
   Plus,
   RefreshCcw,
@@ -72,6 +76,13 @@ export interface CommHubAdapter {
   otherMails: typeof api.hubOtherMails;
   thread: typeof api.hubThread;
   markThreadRead: typeof api.hubMarkThreadRead;
+  /** Optional: Gmail-style per-user "Mark as unread" (staff hub only). */
+  markThreadUnread?: typeof api.hubMarkThreadUnread;
+  /** Optional: read / unread toggle on ONE supplier mail (staff hub only). */
+  setMessageRead?: typeof api.hubSetMessageRead;
+  /** Optional: per-user Important / Pin on ONE mail (staff hub only). */
+  setMessageFlags?: typeof api.hubSetMessageFlags;
+  importantSuppliers?: typeof api.hubImportantSuppliers;
   tasks: typeof api.hubTasks;
   createTask: typeof api.hubCreateTask;
   updateTask: typeof api.hubUpdateTask;
@@ -157,10 +168,12 @@ const PRIORITY_CHIP: Record<TaskPriority, string> = {
   LOW: "bg-subtle text-brand-muted",
 };
 
-type QueueFilter = "needs_reply" | "drafts" | "delayed" | "tasks" | "all";
+type QueueFilter = "needs_reply" | "unread" | "important" | "drafts" | "delayed" | "tasks" | "all";
 
 const QUEUE_FILTERS: { key: QueueFilter; label: string; description: string }[] = [
   { key: "needs_reply", label: "Needs Reply", description: "Drafts, red flags, and open work" },
+  { key: "unread", label: "Unread", description: "Suppliers with mail you have not read" },
+  { key: "important", label: "Important", description: "Mail you starred as important" },
   { key: "drafts", label: "Drafts", description: "Generated mails waiting to send" },
   { key: "delayed", label: "Delayed", description: "RED and BLACK signals" },
   { key: "tasks", label: "Tasks", description: "Suppliers with open actions" },
@@ -310,6 +323,8 @@ function fmtTableQty(value: number | null | undefined): string {
 function supplierMatchesFilter(s: CommHubSupplier, filter: QueueFilter): boolean {
   const signal = (s.highest_signal || "").toUpperCase();
   if (filter === "all") return true;
+  if (filter === "unread") return (s.unread_inbound || 0) > 0;
+  if (filter === "important") return false; // decided by the caller (per-user stars)
   if (filter === "drafts") return s.draft_mail_count > 0;
   if (filter === "delayed") return signal === "RED" || signal === "BLACK";
   if (filter === "tasks") return s.task_count > 0;
@@ -340,6 +355,8 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   // ── API-driven state ──
   const [hubKpis, setHubKpis] = useState<CommHubDashboard | null>(null);
   const [supplierList, setSupplierList] = useState<CommHubSupplier[]>([]);
+  // Per-user stars: upper-cased supplier name -> count of Important mails.
+  const [importantBySupplier, setImportantBySupplier] = useState<Record<string, number>>({});
   const [poList, setPoList] = useState<CommHubPO[]>([]);
   const [thread, setThread] = useState<CommHubThread | null>(null);
   const [taskGroups, setTaskGroups] = useState<CommHubTasksGrouped | null>(null);
@@ -489,7 +506,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   const filteredSuppliers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return supplierList
-      .filter((s) => supplierMatchesFilter(s, queueFilter))
+      // In "Unread", the supplier being read stays listed until the next refresh.
+      .filter(
+        (s) =>
+          (queueFilter === "important"
+            ? (importantBySupplier[s.supplier_name.toUpperCase()] || 0) > 0
+            : supplierMatchesFilter(s, queueFilter)) ||
+          ((queueFilter === "unread" || queueFilter === "important") && s.supplier_name === selectedSupplierName),
+      )
       .filter(
         (s) =>
           !q ||
@@ -509,7 +533,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         if (b.task_count !== a.task_count) return b.task_count - a.task_count;
         return new Date(b.last_activity_at || 0).getTime() - new Date(a.last_activity_at || 0).getTime();
       });
-  }, [supplierList, search, queueFilter]);
+  }, [supplierList, search, queueFilter, selectedSupplierName]);
 
   // ── Search filter (PO threads of the selected supplier) ──
   // Matches the vendor PO number (2627-002867), the internal counter (005518,
@@ -655,6 +679,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         const unreadHere = om.unread_inbound || 0;
         try {
           await hub.markThreadRead(params);
+          setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
           if (unreadHere > 0) {
             await loadOtherMails(selectedSupplierName, selectedSupplierId);
             dropSupplierUnread(unreadHere);
@@ -727,6 +752,8 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               supplier_po_no: supplierPoNo,
               procurement_record_id: procurementRecordId,
             });
+            // Opened = read: every mail box in the conversation shows "Read".
+            setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
             if (unreadHere > 0 && selectedSupplierName) {
               await loadPos(selectedSupplierName, selectedSupplierId);
             }
@@ -752,13 +779,135 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     ],
   );
 
+  // ── Gmail-style Read / Unread toggle for the open thread (this user only) ──
+  const canToggleRead = Boolean(hub.markThreadUnread);
+  const openThreadUnread = inOther ? (activeOther?.unread_inbound ?? 0) : (activePo?.unread_inbound ?? 0);
+  const [readBusy, setReadBusy] = useState(false);
+  const handleToggleRead = useCallback(async () => {
+    if (!hub.markThreadUnread || readBusy) return;
+    const params = inOther
+      ? {
+          supplier_id: activeOther?.supplier_id ?? selectedSupplierId,
+          supplier_name: activeOther?.supplier_name ?? selectedSupplierName,
+          non_po_subject: selectedOtherKey,
+        }
+      : activePo
+        ? { supplier_po_no: activePo.supplier_po_no, procurement_record_id: activePo.procurement_record_id }
+        : null;
+    if (!params) return;
+    const wasUnread = openThreadUnread;
+    setReadBusy(true);
+    try {
+      if (wasUnread > 0) {
+        await hub.markThreadRead(params);
+        dropSupplierUnread(wasUnread);
+        pushToast("ok", t("Marked as read"));
+      } else {
+        await hub.markThreadUnread(params);
+        // The selected supplier's row turns unread (bold + badge) again.
+        setSupplierList((list) =>
+          list.map((s) =>
+            s.supplier_name === selectedSupplierName && s.supplier_id === selectedSupplierId
+              ? { ...s, unread_inbound: (s.unread_inbound || 0) + 1 }
+              : s,
+          ),
+        );
+        pushToast("ok", t("Marked as unread"));
+      }
+      if (inOther) await loadOtherMails(selectedSupplierName, selectedSupplierId);
+      else if (selectedSupplierName) await loadPos(selectedSupplierName, selectedSupplierId);
+      // Refresh each mail box's Read / Unread label.
+      try {
+        setThread(await hub.thread(params));
+      } catch {
+        /* non-fatal */
+      }
+    } catch {
+      pushToast("err", t("Could not update read status"));
+    } finally {
+      setReadBusy(false);
+    }
+  }, [
+    hub, readBusy, inOther, activeOther, activePo, selectedSupplierId, selectedSupplierName,
+    selectedOtherKey, openThreadUnread, dropSupplierUnread, pushToast, t, loadOtherMails, loadPos,
+  ]);
+
+  // ── Read / Unread on ONE supplier mail (this user only) ──
+  const handleToggleMessageRead = useCallback(
+    async (mail: CommHubMessage) => {
+      const id = hubMessageId(mail.id);
+      if (!hub.setMessageRead || id == null || mail.unread == null) return;
+      const makeRead = Boolean(mail.unread);
+      const delta = makeRead ? -1 : 1;
+      try {
+        await hub.setMessageRead(id, makeRead);
+        setThread((th) =>
+          th ? { ...th, messages: th.messages.map((m) => (m.id === mail.id ? { ...m, unread: !makeRead } : m)) } : th,
+        );
+        // Keep the badges in the list in step, without a full reload.
+        const bump = (n: number | undefined) => Math.max(0, (n || 0) + delta);
+        if (inOther) {
+          setOtherMails((list) =>
+            list.map((om) => (om.thread_key === selectedOtherKey ? { ...om, unread_inbound: bump(om.unread_inbound) } : om)),
+          );
+        } else if (activePo) {
+          setPoList((list) =>
+            list.map((p) =>
+              p.procurement_record_id === activePo.procurement_record_id ? { ...p, unread_inbound: bump(p.unread_inbound) } : p,
+            ),
+          );
+        }
+        setSupplierList((list) =>
+          list.map((s) =>
+            s.supplier_name === selectedSupplierName && s.supplier_id === selectedSupplierId
+              ? { ...s, unread_inbound: bump(s.unread_inbound) }
+              : s,
+          ),
+        );
+      } catch {
+        pushToast("err", t("Could not update read status"));
+      }
+    },
+    [hub, inOther, activePo, selectedOtherKey, selectedSupplierName, selectedSupplierId, pushToast, t],
+  );
+
+  // ── Important / Pin on ONE mail (this user only) ──
+  const handleSetFlags = useCallback(
+    async (mail: CommHubMessage, flags: { important?: boolean; pinned?: boolean }) => {
+      const id = hubMessageId(mail.id);
+      if (!hub.setMessageFlags || id == null) return;
+      try {
+        const res = await hub.setMessageFlags(id, flags);
+        setThread((th) =>
+          th
+            ? { ...th, messages: th.messages.map((m) => (m.id === mail.id ? { ...m, important: res.important, pinned: res.pinned } : m)) }
+            : th,
+        );
+        if (flags.important !== undefined && Boolean(mail.important) !== res.important) {
+          const key = (mail.supplier_name || selectedSupplierName || "").toUpperCase();
+          if (key) {
+            setImportantBySupplier((map) => ({ ...map, [key]: Math.max(0, (map[key] || 0) + (res.important ? 1 : -1)) }));
+          }
+        }
+      } catch {
+        pushToast("err", t("Could not update this mail"));
+      }
+    },
+    [hub, selectedSupplierName, pushToast, t],
+  );
+
   // ── Full refresh ──
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [, suppliers] = await Promise.all([loadKpis(), hub.suppliers()]);
+      const [, suppliers, important] = await Promise.all([
+        loadKpis(),
+        hub.suppliers(),
+        hub.importantSuppliers ? hub.importantSuppliers().catch(() => []) : Promise.resolve([]),
+      ]);
       setSupplierList(suppliers);
+      setImportantBySupplier(Object.fromEntries(important.map((r) => [r.supplier_name.toUpperCase(), r.important])));
       if (suppliers.length > 0) {
         const first = suppliers[0];
         setSelectedSupplierName(first.supplier_name);
@@ -1285,9 +1434,13 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
           {sourceToggle}
           <SearchBox value={search} onChange={setSearch} placeholder={t("Search supplier or subject…")} />
           <div className="hub-scroll -mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-2">
-            {QUEUE_FILTERS.map((f) => {
+            {QUEUE_FILTERS.filter((f) => f.key !== "important" || hub.importantSuppliers).map((f) => {
               const count =
-                f.key === "drafts"
+                f.key === "unread"
+                  ? supplierList.filter((s) => (s.unread_inbound || 0) > 0).length
+                  : f.key === "important"
+                  ? supplierList.filter((s) => (importantBySupplier[s.supplier_name.toUpperCase()] || 0) > 0).length
+                  : f.key === "drafts"
                   ? kpis.drafts
                   : f.key === "delayed"
                     ? kpis.delayed
@@ -1441,6 +1594,15 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                   <div className="truncate text-[13px] text-brand-muted">{activeSupplier.supplier_name}</div>
                 </div>
                 <div className="flex shrink-0 items-center sm:gap-0.5">
+                  {canToggleRead && (
+                    <HeaderIcon
+                      label={openThreadUnread > 0 ? t("Mark as read") : t("Mark as unread")}
+                      onClick={() => void handleToggleRead()}
+                      disabled={readBusy}
+                    >
+                      {openThreadUnread > 0 ? <MailCheck size={19} /> : <Mail size={19} />}
+                    </HeaderIcon>
+                  )}
                   <HeaderIcon label={t("Materials & committed dates")} pressed={headerMatsOpen} onClick={() => setHeaderMatsOpen((v) => !v)}>
                     <Package size={19} />
                   </HeaderIcon>
@@ -1472,6 +1634,17 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                   <h2 className="truncate text-[17px] font-semibold leading-tight text-brand-dark">{otherSubject}</h2>
                   {otherSupplierName && <div className="truncate text-[13px] text-brand-muted">{otherSupplierName}</div>}
                 </div>
+                {canToggleRead && (
+                  <div className="flex shrink-0 items-center">
+                    <HeaderIcon
+                      label={openThreadUnread > 0 ? t("Mark as read") : t("Mark as unread")}
+                      onClick={() => void handleToggleRead()}
+                      disabled={readBusy}
+                    >
+                      {openThreadUnread > 0 ? <MailCheck size={19} /> : <Mail size={19} />}
+                    </HeaderIcon>
+                  </div>
+                )}
               </header>
             )}
 
@@ -1567,11 +1740,18 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                 </EmptyState>
               ) : (
                 <div className="space-y-3">
-                  {threadMessages.map((m) => (
+                  {/* Pinned mails first (stable: the rest keep their order). */}
+                  {[...threadMessages].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).map((m) => (
                     <MailBubble
                       key={String(m.id)}
                       mail={m}
                       attachmentEndpoint={hub.attachmentEndpoint}
+                      onToggleRead={hub.setMessageRead ? () => void handleToggleMessageRead(m) : undefined}
+                      onSetFlags={
+                        hub.setMessageFlags && hubMessageId(m.id) != null
+                          ? (flags) => void handleSetFlags(m, flags)
+                          : undefined
+                      }
                       onAssign={
                         activePo && activeSupplier
                           ? () =>
@@ -2395,12 +2575,21 @@ function MailBubble({
   mail,
   onAssign,
   attachmentEndpoint,
+  onToggleRead,
+  onSetFlags,
 }: {
   mail: CommHubMessage;
   onAssign: () => void;
   attachmentEndpoint: (id: number) => string;
+  /** Read / Unread toggle for this one supplier mail (this user only). */
+  onToggleRead?: () => void;
+  /** Important / Pin for this one mail (this user only). */
+  onSetFlags?: (flags: { important?: boolean; pinned?: boolean }) => void;
 }) {
   const { t } = useT();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const canRead = isIncomingMail(mail) && mail.unread != null && !!onToggleRead;
+  const hasMenu = canRead || !!onSetFlags;
   const isIncoming = mail.direction === "INCOMING";
   const isDraft = !isIncoming && mail.sent_status === "DRAFT";
   const tableRows = mail.table_rows ?? [];
@@ -2420,14 +2609,26 @@ function MailBubble({
           mail.body_html ? "w-full lg:w-[88%]" : "max-w-[92%] sm:max-w-[78%]"
         } ${
           isIncoming
-            ? "rounded-bl-md bg-card shadow-card"
+            ? `rounded-bl-md bg-card shadow-card ${mail.unread ? "ring-2 ring-sky-500/70" : ""}`
             : isDraft
               ? "rounded-br-md border-[1.5px] border-dashed border-brand-muted/50 bg-card/70"
               : "bubble-me rounded-br-md"
         }`}
       >
         <div className="mb-1 flex items-center justify-between gap-3">
-          <span className="truncate text-xs font-semibold text-brand-dark">{mail.subject || t("(no subject)")}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {mail.pinned && (
+              <span title={t("Pinned")} className="shrink-0 text-signal-red">
+                <Pin size={12} className="fill-current" />
+              </span>
+            )}
+            <span className="truncate text-xs font-semibold text-brand-dark">{mail.subject || t("(no subject)")}</span>
+            {mail.important && (
+              <span title={t("Important")} className="shrink-0 text-amber-500">
+                <Star size={13} className="fill-current" />
+              </span>
+            )}
+          </span>
           {mail.sent_status && (
             <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${statusChip.cls}`}>
               {t(statusChip.label)}
@@ -2466,6 +2667,84 @@ function MailBubble({
           <span className={`rounded px-1.5 py-0.5 font-semibold ${kindChip.cls}`}>{t(kindChip.label)}</span>
           <span>·</span>
           <span>{isIncoming ? (mail.sender_email || mail.supplier_name || t("Supplier")) : (mail.supplier_name ?? t("You"))}</span>
+          {canRead && (
+            <button
+              type="button"
+              onClick={onToggleRead}
+              title={mail.unread ? t("Click to mark as read") : t("Click to mark as unread")}
+              aria-label={mail.unread ? t("Mark as read") : t("Mark as unread")}
+              aria-pressed={!mail.unread}
+              className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold active:scale-[0.97] ${
+                mail.unread
+                  ? "border-sky-500/60 bg-sky-500/10 text-sky-600 hover:bg-sky-500/20"
+                  : "border-brand-border bg-subtle text-brand-muted hover:text-brand-dark"
+              }`}
+            >
+              {mail.unread ? (
+                <span className="h-2 w-2 rounded-full bg-sky-500" />
+              ) : (
+                <Check size={12} />
+              )}
+              {mail.unread ? t("Unread") : t("Read")}
+            </button>
+          )}
+          {hasMenu && (
+            <div className={`relative ${canRead ? "" : "ml-auto"}`}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label={t("Mail options")}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title={t("Mail options")}
+                className="grid h-6 w-6 place-items-center rounded-full text-brand-muted hover:bg-subtle hover:text-brand-dark"
+              >
+                <MoreHorizontal size={14} />
+              </button>
+              {menuOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} aria-hidden />
+                  <div
+                    role="menu"
+                    className={`absolute bottom-7 z-40 w-48 overflow-hidden rounded-xl border border-brand-border bg-card py-1 text-xs text-brand-dark shadow-lg ${
+                      isIncoming ? "left-0" : "right-0"
+                    }`}
+                  >
+                    {canRead && (
+                      <MailMenuItem
+                        icon={mail.unread ? <MailCheck size={14} /> : <Mail size={14} />}
+                        label={mail.unread ? t("Mark as read") : t("Mark as unread")}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onToggleRead?.();
+                        }}
+                      />
+                    )}
+                    {onSetFlags && (
+                      <>
+                        <MailMenuItem
+                          icon={<Star size={14} className={mail.important ? "fill-amber-500 text-amber-500" : ""} />}
+                          label={mail.important ? t("Remove from important") : t("Mark as important")}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onSetFlags({ important: !mail.important });
+                          }}
+                        />
+                        <MailMenuItem
+                          icon={<Pin size={14} className={mail.pinned ? "fill-signal-red text-signal-red" : ""} />}
+                          label={mail.pinned ? t("Unpin email") : t("Pin email")}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onSetFlags({ pinned: !mail.pinned });
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
         <button
           onClick={onAssign}
@@ -2476,6 +2755,24 @@ function MailBubble({
         </button>
       </div>
     </div>
+  );
+}
+
+function isIncomingMail(mail: CommHubMessage): boolean {
+  return mail.direction === "INCOMING";
+}
+
+function MailMenuItem({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-subtle"
+    >
+      <span className="text-brand-muted">{icon}</span>
+      {label}
+    </button>
   );
 }
 

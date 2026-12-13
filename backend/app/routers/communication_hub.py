@@ -56,6 +56,7 @@ from ..services import task_board_service
 from ..services import task_visibility as task_vis
 from ..services import po_followup_service
 from ..services import hub_cache
+from ..services import message_read_service as reads
 from ..services.po_open_lines import open_line_clause, open_lines
 from ..services.reply_table_parser import parse_reply_table
 from ..services.staff_scope import StaffScope, get_staff_scope
@@ -67,6 +68,20 @@ StaffScopeDep = Annotated[Optional[StaffScope], Depends(get_staff_scope)]
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/communication-hub", tags=["communication-hub"])
+
+# The logged-in staff user, for per-user (Gmail-style) read state. A plain
+# default (None) keeps direct Python calls working with the old shared rule.
+ViewerDep = Annotated[Optional[User], Depends(get_current_staff)]
+
+
+def _uid(viewer: Optional[User]) -> Optional[int]:
+    return viewer.id if isinstance(viewer, User) else None
+
+
+def _read_scope(staff: Optional[StaffScope], viewer: Optional[User]) -> str:
+    """Hub cache scope: unread counts are per user, so every user has own entries."""
+    uid = _uid(viewer)
+    return f"{hub_cache.scope_key(staff)}:r{uid}" if uid is not None else hub_cache.scope_key(staff)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -457,7 +472,7 @@ def comm_dashboard(
         "unread_inbound": _count(
             CommunicationMessage,
             CommunicationMessage.direction == "INCOMING",
-            CommunicationMessage.read_at.is_(None),
+            reads.unread_clause(_uid(viewer)),
         ),
     }
 
@@ -466,7 +481,7 @@ def comm_dashboard(
 # 2. Suppliers list
 # ─────────────────────────────────────────────────────────────────────────────
 def _live_supplier_keys(
-    db: Session, rec_conds: tuple = (), msg_conds: tuple = ()
+    db: Session, rec_conds: tuple = (), msg_conds: tuple = (), user_id: Optional[int] = None
 ) -> tuple[set[str], set[int]]:
     """Suppliers worth listing in the hub: at least one OPEN PO line, or an
     unread supplier mail. Suppliers whose POs are all closed / expired (delisted
@@ -487,7 +502,7 @@ def _live_supplier_keys(
         select(CommunicationMessage.supplier_name, CommunicationMessage.supplier_id)
         .where(
             CommunicationMessage.direction == "INCOMING",
-            CommunicationMessage.read_at.is_(None),
+            reads.unread_clause(user_id),
             *msg_conds,
         )
         .distinct()
@@ -505,11 +520,12 @@ def list_suppliers(
     staff: StaffScopeDep = None,
     # Plain default (not Query(...)) so direct Python calls get False too.
     include_idle: bool = False,
+    viewer: ViewerDep = None,
 ) -> list[dict[str, Any]]:
     """Supplier list (optionally served from the Redis Hub cache)."""
     return hub_cache.cached(
-        "staff-suppliers", hub_cache.scope_key(staff), {"idle": include_idle},
-        lambda: _list_suppliers_uncached(db, staff, include_idle),
+        "staff-suppliers", _read_scope(staff, viewer), {"idle": include_idle},
+        lambda: _list_suppliers_uncached(db, staff, include_idle, _uid(viewer)),
     )
 
 
@@ -517,6 +533,7 @@ def _list_suppliers_uncached(
     db: Session,
     staff: Optional[StaffScope] = None,
     include_idle: bool = False,
+    user_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
     Live supplier list from supplier_master enriched with PO / mail / task aggregates.
@@ -539,6 +556,7 @@ def _list_suppliers_uncached(
             db,
             rec_conds=(staff.record_clause(ProcurementRecord),) if staff is not None else (),
             msg_conds=(_message_scope_clause(staff),) if staff is not None else (),
+            user_id=user_id,
         )
         masters = [
             m for m in masters
@@ -562,6 +580,7 @@ def _list_suppliers_uncached(
         db,
         [(m.id, m.supplier_name) for m in masters] + [(None, name) for name in extra_names],
         staff,
+        user_id=user_id,
     )
 
     result.sort(
@@ -578,6 +597,7 @@ def _build_supplier_entries(
     db: Session,
     entries: list[tuple[Optional[int], str]],
     staff: Optional[StaffScope] = None,
+    user_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Batched :func:`_build_supplier_entry` for many suppliers.
 
@@ -663,7 +683,7 @@ def _build_supplier_entries(
             ).all()
         ]
 
-    unread_groups = _grouped(CommunicationMessage.read_at.is_(None), *msg_scope)
+    unread_groups = _grouped(reads.unread_clause(user_id), *msg_scope)
     non_po_groups = _grouped(CommunicationMessage.supplier_po_no.is_(None))
 
     def _sum_for(groups: list[tuple[Optional[str], Optional[int], int]], upper: str, sid: Optional[int]) -> int:
@@ -723,6 +743,7 @@ def _build_supplier_entry(
     supplier_id: Optional[int],
     supplier_name: str,
     staff: Optional[StaffScope] = None,
+    user_id: Optional[int] = None,
 ) -> dict[str, Any]:
     upper = supplier_name.strip().upper()
     # Non-admins: counts cover only their own POs of this supplier.
@@ -772,7 +793,7 @@ def _build_supplier_entry(
     unread_inbound: int = db.execute(
         select(func.count(CommunicationMessage.id)).where(
             CommunicationMessage.direction == "INCOMING",
-            CommunicationMessage.read_at.is_(None),
+            reads.unread_clause(user_id),
             or_(
                 func.upper(CommunicationMessage.supplier_name) == upper,
                 (CommunicationMessage.supplier_id == supplier_id)
@@ -844,21 +865,22 @@ def supplier_pos_by_id(
     supplier_id: int,
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
 ) -> list[dict[str, Any]]:
     """POs for a supplier identified by supplier_master.id (Hub-cached)."""
     return hub_cache.cached(
-        "staff-pos-id", hub_cache.scope_key(staff), {"id": supplier_id},
-        lambda: _supplier_pos_by_id_uncached(supplier_id, db, staff),
+        "staff-pos-id", _read_scope(staff, viewer), {"id": supplier_id},
+        lambda: _supplier_pos_by_id_uncached(supplier_id, db, staff, _uid(viewer)),
     )
 
 
 def _supplier_pos_by_id_uncached(
-    supplier_id: int, db: Session, staff: Optional[StaffScope]
+    supplier_id: int, db: Session, staff: Optional[StaffScope], user_id: Optional[int] = None
 ) -> list[dict[str, Any]]:
     supplier = db.get(SupplierMaster, supplier_id)
     if not supplier:
         raise HTTPException(404, "Supplier not found")
-    return _scoped_pos(staff, _pos_for_supplier(db, supplier_id, supplier.supplier_name))
+    return _scoped_pos(staff, _pos_for_supplier(db, supplier_id, supplier.supplier_name, user_id=user_id))
 
 
 @router.get("/purchase-orders")
@@ -866,16 +888,17 @@ def pos_by_supplier_name(
     supplier_name: str = Query(...),
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
 ) -> list[dict[str, Any]]:
     """POs for a supplier identified by name (Hub-cached)."""
     return hub_cache.cached(
-        "staff-pos-name", hub_cache.scope_key(staff), {"name": supplier_name},
-        lambda: _pos_by_supplier_name_uncached(supplier_name, db, staff),
+        "staff-pos-name", _read_scope(staff, viewer), {"name": supplier_name},
+        lambda: _pos_by_supplier_name_uncached(supplier_name, db, staff, _uid(viewer)),
     )
 
 
 def _pos_by_supplier_name_uncached(
-    supplier_name: str, db: Session, staff: Optional[StaffScope]
+    supplier_name: str, db: Session, staff: Optional[StaffScope], user_id: Optional[int] = None
 ) -> list[dict[str, Any]]:
     """POs for a supplier identified by name (fallback for suppliers without master entry)."""
     master = db.scalar(
@@ -883,7 +906,9 @@ def _pos_by_supplier_name_uncached(
             func.upper(SupplierMaster.supplier_name) == supplier_name.strip().upper()
         )
     )
-    return _scoped_pos(staff, _pos_for_supplier(db, master.id if master else None, supplier_name))
+    return _scoped_pos(
+        staff, _pos_for_supplier(db, master.id if master else None, supplier_name, user_id=user_id)
+    )
 
 
 def _scoped_pos(staff: Optional[StaffScope], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -910,7 +935,7 @@ def _ack_fields(row: Any) -> dict[str, Any]:
 
 
 def _pos_for_supplier(
-    db: Session, supplier_id: Optional[int], supplier_name: str
+    db: Session, supplier_id: Optional[int], supplier_name: str, user_id: Optional[int] = None
 ) -> list[dict[str, Any]]:
     """Return one entry per vendor PO for the supplier, materials nested inside.
 
@@ -941,7 +966,8 @@ def _pos_for_supplier(
     all_counters_sup = sorted({r.supplier_po_no for r in records if r.supplier_po_no})
     mail_by_rec: dict[int, tuple[int, Any]] = {}
     task_by_rec: dict[int, int] = {}
-    inbound: list[tuple[Optional[int], Optional[str], Any, Any]] = []
+    # (record id, counter, unread for this user, created_at)
+    inbound: list[tuple[Optional[int], Optional[str], bool, Any]] = []
     if all_ids:
         for rid, n, last_at in db.execute(
             select(MailHistory.procurement_record_id, func.count(MailHistory.id), func.max(MailHistory.created_at))
@@ -956,19 +982,23 @@ def _pos_for_supplier(
         ).all():
             task_by_rec[rid] = int(n)
     if all_ids or all_counters_sup:
+        rows = db.execute(
+            select(
+                CommunicationMessage.id,
+                CommunicationMessage.procurement_record_id,
+                CommunicationMessage.supplier_po_no,
+                CommunicationMessage.read_at,
+                CommunicationMessage.read_tracked,
+                CommunicationMessage.created_at,
+            ).where(
+                CommunicationMessage.direction == "INCOMING",
+                _msg_group_clause(all_counters_sup, all_ids, supplier_name, supplier_id),
+            )
+        ).all()
+        states = reads.own_states(db, user_id, [row[0] for row in rows])
         inbound = [
-            (rid, po, read_at, created_at)
-            for rid, po, read_at, created_at in db.execute(
-                select(
-                    CommunicationMessage.procurement_record_id,
-                    CommunicationMessage.supplier_po_no,
-                    CommunicationMessage.read_at,
-                    CommunicationMessage.created_at,
-                ).where(
-                    CommunicationMessage.direction == "INCOMING",
-                    _msg_group_clause(all_counters_sup, all_ids, supplier_name, supplier_id),
-                )
-            ).all()
+            (rid, po, reads.is_unread(states, mid, read_at, tracked, user_id), created_at)
+            for mid, rid, po, read_at, tracked, created_at in rows
         ]
 
     def _thread_msgs(counters: list[str], record_ids: list[int]):
@@ -976,8 +1006,8 @@ def _pos_for_supplier(
         filter for counter-only rows is already applied by the prefetch)."""
         rids, ctrs = set(record_ids), set(counters)
         return [
-            (read_at, created_at)
-            for rid, po, read_at, created_at in inbound
+            (unread, created_at)
+            for rid, po, unread, created_at in inbound
             if (rid is not None and rid in rids) or (rid is None and po in ctrs)
         ]
 
@@ -991,7 +1021,7 @@ def _pos_for_supplier(
         if po_closed:
             all_counters = sorted({r.supplier_po_no for r in bucket_items if r.supplier_po_no})
             unread_closed = sum(
-                1 for read_at, _c in _thread_msgs(all_counters, [r.id for r in bucket_items]) if read_at is None
+                1 for unread, _c in _thread_msgs(all_counters, [r.id for r in bucket_items]) if unread
             )
             if not unread_closed:
                 continue
@@ -1006,7 +1036,7 @@ def _pos_for_supplier(
         open_task_count = sum(task_by_rec.get(rid, 0) for rid in record_ids)
         msgs = _thread_msgs(counters, record_ids)
         # Unread inbound supplier replies for this PO — WhatsApp-style badge.
-        unread_inbound = sum(1 for read_at, _c in msgs if read_at is None)
+        unread_inbound = sum(1 for unread, _c in msgs if unread)
         mail_times = [mail_by_rec[rid][1] for rid in record_ids if rid in mail_by_rec and mail_by_rec[rid][1]]
         last_mail_at = max(mail_times) if mail_times else None
         inbound_times = [c for _r, c in msgs if c is not None]
@@ -1069,6 +1099,7 @@ def get_thread(
     non_po_subject: Optional[str] = None,
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
 ) -> dict[str, Any]:
     """Build conversation thread from existing mail_history for a given PO.
 
@@ -1076,7 +1107,7 @@ def get_thread(
     "Other Mails" conversation for that subject instead.
     """
     if non_po_subject is not None:
-        return _non_po_thread(db, supplier_id, supplier_name, non_po_subject, staff)
+        return _non_po_thread(db, supplier_id, supplier_name, non_po_subject, staff, _uid(viewer))
     if procurement_record_id is not None or supplier_po_no:
         _assert_po_scope(
             db, staff, procurement_record_id=procurement_record_id,
@@ -1230,6 +1261,9 @@ def get_thread(
         counters=group_counters,
     )
     cm_attachments = attachment_service.for_messages(db, [cm.id for cm in comm_msgs])
+    uid = _uid(viewer)
+    read_states = reads.own_states(db, uid, [cm.id for cm in comm_msgs if cm.direction == "INCOMING"])
+    flag_map = reads.own_flags(db, uid, [cm.id for cm in comm_msgs])
     for cm in comm_msgs:
         reply_rows = _reply_message_table_rows(cm.body)
         outgoing_po_rows = (
@@ -1280,6 +1314,13 @@ def get_thread(
                     "date": cm.parsed_date.isoformat() if cm.parsed_date else None,
                 },
                 "error_message": cm.error_message,
+                # This user's read state of a supplier mail (None for our own mails).
+                "unread": reads.is_unread(read_states, cm.id, cm.read_at, cm.read_tracked, uid)
+                if cm.direction == "INCOMING"
+                else None,
+                # This user's star / pin (per user, any direction).
+                "important": flag_map.get(cm.id, (False, False))[0],
+                "pinned": flag_map.get(cm.id, (False, False))[1],
                 "attachments": cm_attachments.get(cm.id, []),
                 "table_format": "PO_MATERIALS"
                 if outgoing_po_rows
@@ -1312,30 +1353,16 @@ def get_thread(
     }
 
 
-@router.post("/thread/mark-read")
-def mark_thread_read(
-    supplier_po_no: Optional[str] = None,
-    procurement_record_id: Optional[int] = None,
-    supplier_id: Optional[int] = None,
-    supplier_name: Optional[str] = None,
-    non_po_subject: Optional[str] = None,
-    db: Session = Depends(get_db),
-    staff: StaffScopeDep = None,
-) -> dict[str, Any]:
-    """Mark all inbound supplier mails in a thread as read (clears the unread badge)."""
-    if non_po_subject is not None:
-        if staff is not None and not _scoped_non_po(db, staff, supplier_id, supplier_name):
-            raise HTTPException(404, _NOT_FOUND)
-        return _mark_non_po_read(db, supplier_id, supplier_name, non_po_subject)
-    if not supplier_po_no and not procurement_record_id:
-        raise HTTPException(400, "Provide supplier_po_no or procurement_record_id")
-    _assert_po_scope(
-        db, staff, procurement_record_id=procurement_record_id,
-        supplier_po_no=supplier_po_no, supplier_name=supplier_name, supplier_id=supplier_id,
-    )
-    now = datetime.utcnow()
+def _thread_incoming(
+    db: Session,
+    supplier_po_no: Optional[str],
+    procurement_record_id: Optional[int],
+    supplier_id: Optional[int],
+    supplier_name: Optional[str],
+) -> list[CommunicationMessage]:
+    """Every INCOMING supplier mail of one PO thread (read or not)."""
     # Resolve the supplier this thread belongs to so the recycled PO counter
-    # never marks another supplier's inbound mail as read.
+    # never touches another supplier's inbound mail.
     req_name = (supplier_name or "").strip() or None
     if req_name is None and supplier_id is not None:
         _sup = db.get(SupplierMaster, supplier_id)
@@ -1347,14 +1374,10 @@ def mark_thread_read(
     )
     if req_name is None and anchor_rec is not None:
         req_name = anchor_rec.supplier_name
-    stmt = select(CommunicationMessage).where(
-        CommunicationMessage.direction == "INCOMING",
-        CommunicationMessage.read_at.is_(None),
-    )
+    stmt = select(CommunicationMessage).where(CommunicationMessage.direction == "INCOMING")
     if anchor_rec is not None and anchor_rec.supplier_po_no:
-        # Clear the badge for the whole vendor-PO thread — every counter the
-        # document spans — without touching the other vendor PO that may share
-        # one of those recycled counters.
+        # The whole vendor-PO thread — every counter the document spans —
+        # without touching the other vendor PO that may share one of them.
         group = po_followup_service.vendor_ref_group_for_record(db, anchor_rec)
         stmt = stmt.where(
             _msg_group_clause(
@@ -1377,11 +1400,157 @@ def mark_thread_read(
         stmt = stmt.where(
             CommunicationMessage.procurement_record_id == procurement_record_id
         )
-    rows = list(db.scalars(stmt).all())
-    for row in rows:
-        row.read_at = now
+    return list(db.scalars(stmt.order_by(CommunicationMessage.created_at.asc())).all())
+
+
+def _resolve_read_target(
+    db: Session,
+    staff: Optional[StaffScope],
+    supplier_po_no: Optional[str],
+    procurement_record_id: Optional[int],
+    supplier_id: Optional[int],
+    supplier_name: Optional[str],
+    non_po_subject: Optional[str],
+) -> list[CommunicationMessage]:
+    """Scope-checked INCOMING mails of a PO thread or a no-PO subject thread."""
+    if non_po_subject is not None:
+        rows = _scoped_non_po(db, staff, supplier_id, supplier_name)
+        if staff is not None and not rows:
+            raise HTTPException(404, _NOT_FOUND)
+        if _non_po_supplier_clause(supplier_id, supplier_name) is None:
+            raise HTTPException(400, "Provide supplier_id or supplier_name")
+        key = msg_service.normalize_subject(non_po_subject)
+        return [
+            m for m in rows
+            if m.direction == "INCOMING" and msg_service.normalize_subject(m.subject) == key
+        ]
+    if not supplier_po_no and not procurement_record_id:
+        raise HTTPException(400, "Provide supplier_po_no or procurement_record_id")
+    _assert_po_scope(
+        db, staff, procurement_record_id=procurement_record_id,
+        supplier_po_no=supplier_po_no, supplier_name=supplier_name, supplier_id=supplier_id,
+    )
+    return _thread_incoming(db, supplier_po_no, procurement_record_id, supplier_id, supplier_name)
+
+
+@router.post("/thread/mark-read")
+def mark_thread_read(
+    supplier_po_no: Optional[str] = None,
+    procurement_record_id: Optional[int] = None,
+    supplier_id: Optional[int] = None,
+    supplier_name: Optional[str] = None,
+    non_po_subject: Optional[str] = None,
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
+) -> dict[str, Any]:
+    """Mark a thread's supplier mails as read for the caller (clears their badge).
+
+    Read state is per user (Gmail-style): other users keep their own badge."""
+    msgs = _resolve_read_target(
+        db, staff, supplier_po_no, procurement_record_id, supplier_id, supplier_name, non_po_subject
+    )
+    marked = reads.set_state(db, _uid(viewer), msgs, True)
     db.commit()
-    return {"marked": len(rows), "at": now.isoformat()}
+    return {"marked": marked, "at": datetime.utcnow().isoformat()}
+
+
+@router.post("/thread/mark-unread")
+def mark_thread_unread(
+    supplier_po_no: Optional[str] = None,
+    procurement_record_id: Optional[int] = None,
+    supplier_id: Optional[int] = None,
+    supplier_name: Optional[str] = None,
+    non_po_subject: Optional[str] = None,
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
+) -> dict[str, Any]:
+    """Mark a thread as unread for the caller only, like Gmail: its latest
+    supplier mail gets the unread badge back. Nothing changes for other users."""
+    uid = _uid(viewer)
+    if uid is None:
+        raise HTTPException(400, "Mark as unread needs a signed-in user")
+    msgs = _resolve_read_target(
+        db, staff, supplier_po_no, procurement_record_id, supplier_id, supplier_name, non_po_subject
+    )
+    if not msgs:
+        raise HTTPException(404, "No supplier mail in this thread to mark as unread")
+    latest = max(msgs, key=lambda m: (m.received_at or m.created_at, m.id))
+    marked = reads.set_state(db, uid, [latest], False)
+    db.commit()
+    return {"marked": marked, "message_id": latest.id, "at": datetime.utcnow().isoformat()}
+
+
+@router.post("/messages/{message_id}/read-state")
+def set_message_read_state(
+    message_id: int,
+    read: bool = Query(...),
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
+) -> dict[str, Any]:
+    """Mark ONE supplier mail read or unread for the caller only (Gmail-style)."""
+    uid = _uid(viewer)
+    if uid is None:
+        raise HTTPException(400, "Read state needs a signed-in user")
+    msg = db.get(CommunicationMessage, message_id)
+    if msg is None or msg.direction != "INCOMING" or not _message_visible(db, staff, msg):
+        raise HTTPException(404, _NOT_FOUND)
+    changed = reads.set_state(db, uid, [msg], read)
+    db.commit()
+    return {"message_id": msg.id, "unread": not read, "changed": changed}
+
+
+@router.post("/messages/{message_id}/flags")
+def set_message_flags(
+    message_id: int,
+    important: Annotated[Optional[bool], Query()] = None,
+    pinned: Annotated[Optional[bool], Query()] = None,
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
+) -> dict[str, Any]:
+    """Star (Important) and/or Pin ONE mail for the caller only."""
+    uid = _uid(viewer)
+    if uid is None:
+        raise HTTPException(400, "Flags need a signed-in user")
+    if important is None and pinned is None:
+        raise HTTPException(400, "Nothing to change")
+    msg = db.get(CommunicationMessage, message_id)
+    if msg is None or not _message_visible(db, staff, msg):
+        raise HTTPException(404, _NOT_FOUND)
+    imp, pin = reads.set_flags(db, uid, msg.id, important=important, pinned=pinned)
+    db.commit()
+    return {"message_id": msg.id, "important": imp, "pinned": pin}
+
+
+@router.get("/important-suppliers")
+def important_suppliers(
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
+) -> list[dict[str, Any]]:
+    """Suppliers holding mail the caller starred as Important, with counts."""
+    from ..models.communication_message_flag import CommunicationMessageFlag as F
+
+    uid = _uid(viewer)
+    if uid is None:
+        return []
+    M = CommunicationMessage
+    stmt = (
+        select(func.upper(M.supplier_name), func.count(M.id))
+        .join(F, and_(F.message_id == M.id, F.user_id == uid, F.is_important.is_(True)))
+        .where(M.customer_mail_id.is_(None), M.supplier_name.isnot(None))
+        .group_by(func.upper(M.supplier_name))
+    )
+    if staff is not None:
+        stmt = stmt.where(_message_scope_clause(staff))
+    return [
+        # Upper-cased name: the list matches suppliers by name, case-blind.
+        {"supplier_name": name, "important": int(n)}
+        for name, n in db.execute(stmt).all()
+    ]
 
 
 def _empty_thread(
@@ -1536,7 +1705,11 @@ def _non_po_messages(
     )
 
 
-def _non_po_message_dict(cm: CommunicationMessage) -> dict[str, Any]:
+def _non_po_message_dict(
+    cm: CommunicationMessage,
+    unread: Optional[bool] = None,
+    flags: tuple[bool, bool] = (False, False),
+) -> dict[str, Any]:
     """Thread message shape for a non-PO mail (same keys as the PO thread)."""
     reply_rows = _reply_message_table_rows(cm.body) if cm.direction == "INCOMING" else []
     return {
@@ -1572,6 +1745,9 @@ def _non_po_message_dict(cm: CommunicationMessage) -> dict[str, Any]:
         "error_message": cm.error_message,
         "table_format": "SUPPLIER_REPLY" if reply_rows else None,
         "table_rows": reply_rows,
+        "unread": unread if cm.direction == "INCOMING" else None,
+        "important": flags[0],
+        "pinned": flags[1],
     }
 
 
@@ -1581,6 +1757,7 @@ def list_other_mails(
     supplier_name: Optional[str] = None,
     db: Session = Depends(get_db),
     staff: StaffScopeDep = None,
+    viewer: ViewerDep = None,
 ) -> list[dict[str, Any]]:
     """Non-PO supplier mails grouped into subject-threads for the "Other Mails" list.
 
@@ -1588,6 +1765,8 @@ def list_other_mails(
     outbound message never appears on its own).
     """
     rows = _scoped_non_po(db, staff, supplier_id, supplier_name)
+    uid = _uid(viewer)
+    states = reads.own_states(db, uid, [m.id for m in rows if m.direction == "INCOMING"])
     groups: dict[str, list[CommunicationMessage]] = {}
     for m in rows:
         groups.setdefault(msg_service.normalize_subject(m.subject), []).append(m)
@@ -1607,7 +1786,10 @@ def list_other_mails(
                 "supplier_name": supplier_name or latest_in.supplier_name,
                 "sender_email": latest_in.sender_email,
                 "message_count": len(msgs),
-                "unread_inbound": sum(1 for m in incoming if m.read_at is None),
+                "unread_inbound": sum(
+                    1 for m in incoming
+                    if reads.is_unread(states, m.id, m.read_at, m.read_tracked, uid)
+                ),
                 "last_activity_at": latest.created_at.isoformat() if latest.created_at else None,
             }
         )
@@ -1639,6 +1821,7 @@ def _non_po_thread(
     supplier_name: Optional[str],
     non_po_subject: str,
     staff: Optional[StaffScope] = None,
+    user_id: Optional[int] = None,
 ) -> dict[str, Any]:
     key = msg_service.normalize_subject(non_po_subject)
     msgs = [m for m in _scoped_non_po(db, staff, supplier_id, supplier_name)
@@ -1646,6 +1829,8 @@ def _non_po_thread(
     if staff is not None and not msgs:
         raise HTTPException(404, _NOT_FOUND)
     first_in = next((m for m in msgs if m.direction == "INCOMING"), msgs[0] if msgs else None)
+    states = reads.own_states(db, user_id, [m.id for m in msgs if m.direction == "INCOMING"])
+    flag_map = reads.own_flags(db, user_id, [m.id for m in msgs])
     s_id = supplier_id or (first_in.supplier_id if first_in else None)
     return {
         "thread_id": f"OTHER-{s_id or 0}-{key}",
@@ -1656,37 +1841,15 @@ def _non_po_thread(
         "non_po_subject": key,
         "signal": "GREEN",
         "risk_level": "LOW",
-        "messages": [_non_po_message_dict(m) for m in msgs],
-    }
-
-
-def _mark_non_po_read(
-    db: Session,
-    supplier_id: Optional[int],
-    supplier_name: Optional[str],
-    non_po_subject: str,
-) -> dict[str, Any]:
-    clause = _non_po_supplier_clause(supplier_id, supplier_name)
-    if clause is None:
-        raise HTTPException(400, "Provide supplier_id or supplier_name")
-    key = msg_service.normalize_subject(non_po_subject)
-    rows = [
-        m
-        for m in db.scalars(
-            select(CommunicationMessage).where(
-                CommunicationMessage.direction == "INCOMING",
-                CommunicationMessage.read_at.is_(None),
-                CommunicationMessage.supplier_po_no.is_(None),
-                clause,
+        "messages": [
+            _non_po_message_dict(
+                m,
+                reads.is_unread(states, m.id, m.read_at, m.read_tracked, user_id),
+                flag_map.get(m.id, (False, False)),
             )
-        ).all()
-        if msg_service.normalize_subject(m.subject) == key
-    ]
-    now = datetime.utcnow()
-    for r in rows:
-        r.read_at = now
-    db.commit()
-    return {"marked": len(rows), "at": now.isoformat()}
+            for m in msgs
+        ],
+    }
 
 
 def _latest_incoming_message_uid(
