@@ -6,10 +6,11 @@ import { ArrowLeft, Building2, Loader2, ShieldCheck } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { WorkloadCustomerDetail } from "@/lib/types";
+import type { WorkloadCustomerDetail, WorkloadSignalQty } from "@/lib/types";
 import SignalDonut from "@/components/dashboard/SignalDonut";
 import PageHeader from "@/components/layout/PageHeader";
 import { ExportButton, PendingPoTable, Tile, signalChip } from "@/components/reports/WorkloadShared";
+import SignalQuantityTable from "@/components/reports/SignalQuantityTable";
 
 const SIGNALS = ["", "GREEN", "YELLOW", "RED", "BLACK"];
 
@@ -27,6 +28,9 @@ export default function WorkloadCustomerDetailPage() {
   const [name, setName] = useState<string | null>(null);
   const [signal, setSignal] = useState("");
   const [data, setData] = useState<WorkloadCustomerDetail | null>(null);
+  // Quantity details for the clicked signal count (buyer / supplier / PO with
+  // PO, GRN, invoiced and leftover qty). Only fetched when a signal is chosen.
+  const [qty, setQty] = useState<WorkloadSignalQty | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,7 +43,12 @@ export default function WorkloadCustomerDetailPage() {
   const load = useCallback(async (customer: string, sig: string) => {
     setLoading(true);
     try {
-      setData(await api.workloadCustomerDetail(customer, sig || undefined));
+      const [detail, lines] = await Promise.all([
+        api.workloadCustomerDetail(customer, sig || undefined),
+        sig ? api.workloadCustomerSignalLines(customer, sig) : Promise.resolve(null),
+      ]);
+      setData(detail);
+      setQty(lines);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -142,6 +151,8 @@ export default function WorkloadCustomerDetailPage() {
               </p>
             </div>
           </div>
+
+          {signal && qty && qty.signal === signal && <SignalQuantityTable data={qty} />}
 
           <PendingPoTable rows={data.pending_pos} showSupplier />
         </>
