@@ -128,6 +128,10 @@
 
 @layer components {
   .card { @apply rounded-lg border border-brand-border bg-card shadow-card; }
+  /* Report tables: scroll both ways inside the card; header (and totals) stay visible. */
+  .report-scroll { @apply max-h-[70vh] overflow-auto overscroll-contain; }
+  .report-scroll thead th { @apply sticky top-0 z-10 bg-card; box-shadow: inset 0 -1px 0 rgb(var(--brand-border)); }
+  .report-scroll tfoot td { @apply sticky bottom-0 z-10 bg-card; }
   .kpi-num { @apply font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.01em]; }
   .page-stack { @apply space-y-5; }
   .page-header { @apply flex flex-wrap items-end justify-between gap-3; }

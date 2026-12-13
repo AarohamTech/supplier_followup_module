@@ -43,6 +43,15 @@ _DELIVERED_STATUS = ("DISPATCHED", "DELIVERED", "CLOSED", "COMPLETED", "RECEIVED
 _ASN_CLOSED = ("DELIVERED", "CANCELLED")
 
 
+def _pending_line_clause(R: Any) -> Any:
+    """A PO line is pending when it is still open on the CRM desk (not delisted)
+    and its status hasn't left the building. Used for the Pending count, every
+    signal count and every PO list, so a count always equals the lines listed."""
+    return open_line_clause(R) & (
+        R.po_status.is_(None) | func.upper(R.po_status).notin_(_DELIVERED_STATUS)
+    )
+
+
 def _one(x: Any) -> int:
     return int(x or 0)
 
@@ -70,9 +79,12 @@ def _po_measures() -> list[Any]:
         else_=0,
     )
     sig = func.upper(func.coalesce(R.signal, ""))
+    pend = _pending_line_clause(R)
 
+    # Signal counts are a split of Pending POs (same lines the lists show), so
+    # Green + Yellow + Red + Black + No signal == Pending.
     def _sig_count(name: str):
-        return func.sum(case((live, case((sig == name, 1), else_=0)), else_=0))
+        return func.sum(case((pend, case((sig == name, 1), else_=0)), else_=0))
 
     return [
         func.sum(case((live, 1), else_=0)),
@@ -83,6 +95,8 @@ def _po_measures() -> list[Any]:
         _sig_count("RED"),
         _sig_count("BLACK"),
         func.avg(case((live, func.coalesce(R.followup_count, 0)), else_=None)),
+        func.sum(case((pend, case((sig.in_(("GREEN", "YELLOW", "RED", "BLACK")), 0), else_=1)),
+                      else_=0)),
     ]
 
 
@@ -96,6 +110,7 @@ def _po_dict(row: Any) -> dict[str, Any]:
         "red": _one(row[5]),
         "black": _one(row[6]),
         "avg_followups": round(float(row[7] or 0), 1),
+        "no_signal": _one(row[8]),
     }
 
 
@@ -139,7 +154,7 @@ def _task_dict(row: Any) -> dict[str, Any]:
 
 
 _EMPTY_PO = {"total": 0, "pending": 0, "overdue": 0, "green": 0, "yellow": 0,
-             "red": 0, "black": 0, "avg_followups": 0.0}
+             "red": 0, "black": 0, "avg_followups": 0.0, "no_signal": 0}
 _EMPTY_TASK = {"total": 0, "open": 0, "overdue": 0, "done": 0, "due_today": 0,
                "escalations": 0}
 
@@ -347,19 +362,55 @@ def _days_overdue(dt: datetime | None) -> int | None:
     return delta if delta > 0 else 0
 
 
-def _pending_po_rows(db: Session, clause: Any, cap: int = _ROW_CAP) -> list[dict[str, Any]]:
+def _num_or_none(v: Any) -> float | None:
+    return float(v) if v is not None else None
+
+
+_PO_ROW_CAP = 5000  # high enough that a list is never silently cut short
+
+
+def _buyer_names(db: Session, codes: set[str]) -> dict[str, str]:
+    """Buyer = the PO owner (CRM UserId → owner_emp_code) mapped to a portal user."""
+    names: dict[str, str] = {}
+    codes = {c for c in codes if c}
+    if not codes:
+        return names
+    for u in db.scalars(select(User).where(User.emp_code.in_(codes))).all():
+        code = (u.emp_code or "").strip()
+        # Prefer staff accounts over portal/employee duplicates of the code.
+        if code and (code not in names or u.role != "employee"):
+            names[code] = u.full_name or u.username or u.email
+    return names
+
+
+def _qty_fields(r: Any) -> dict[str, Any]:
+    """PO qty (CRM PoQty, falls back to line qty), GRN qty and
+    leftover = PO qty − GRN qty (never below 0)."""
+    po_qty = _num_or_none(r.po_qty if r.po_qty is not None else r.qty)
+    grn = _num_or_none(r.grn_qty)
+    return {
+        "po_qty": po_qty,
+        "grn_qty": grn,
+        "leftover_qty": max(po_qty - (grn or 0.0), 0.0) if po_qty is not None else None,
+    }
+
+
+def _pending_po_rows(db: Session, clause: Any, cap: int = _PO_ROW_CAP) -> list[dict[str, Any]]:
     R = ProcurementRecord
-    pending = (R.po_status.is_(None)) | (func.upper(R.po_status).notin_(_DELIVERED_STATUS))
     rows = db.scalars(
         # delisted = the line left the CRM pending desk (received/closed) — not pending.
-        select(R).where(clause, pending, open_line_clause(R))
-        .order_by(R.shipment_date.asc().nullslast())
+        select(R).where(clause, _pending_line_clause(R))
+        .order_by(R.shipment_date.asc().nullslast(), R.id)
         .limit(cap)
     ).all()
+    buyers = _buyer_names(db, {(r.owner_emp_code or "").strip() for r in rows})
     return [
         {
             "procurement_record_id": r.id,
             "supplier_po_no": r.supplier_po_no,
+            "buyer_name": buyers.get((r.owner_emp_code or "").strip()) or None,
+            "buyer_emp_code": (r.owner_emp_code or "").strip() or None,
+            **_qty_fields(r),
             "supplier_name": r.supplier_name,
             "material_name": r.material_name,
             "qty": float(r.qty) if r.qty is not None else None,
@@ -568,7 +619,7 @@ def _customer_detail(db: Session, name: str, signal: str | None = None) -> dict[
     po_d = _po_dict(po_row)
     nsup = db.scalar(select(func.count(func.distinct(R.supplier_name))).where(clause))
     sig = (signal or "").strip().upper() or None
-    pending_clause = clause & (func.upper(R.signal) == sig) if sig else clause
+    pending_clause = clause & (func.upper(func.coalesce(R.signal, "")) == sig) if sig else clause
     return {
         "customer_name": (name or "").strip(),
         "worst_signal": next(
@@ -579,12 +630,8 @@ def _customer_detail(db: Session, name: str, signal: str | None = None) -> dict[
         "signal_filter": sig,
         # Customers can exceed the default cap (500+ lines) — raise it so the
         # drill-down and its export are complete.
-        "pending_pos": _pending_po_rows(db, pending_clause, cap=2000),
+        "pending_pos": _pending_po_rows(db, pending_clause),
     }
-
-
-def _num_or_none(v: Any) -> float | None:
-    return float(v) if v is not None else None
 
 
 def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any]:
@@ -592,33 +639,25 @@ def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any
     every BLACK line with buyer, supplier, PO and PO / GRN / invoiced / leftover
     quantities").
 
-    Line selection matches the table's signal count exactly (open lines whose
+    Line selection matches the table's signal count exactly (pending lines whose
     signal equals ``signal``), so clicking "10" lists those same 10 lines.
     Quantities: PO qty = CRM PoQty (falls back to the line qty); GRN qty = CRM
     GrnQty; invoiced qty = quantity suppliers shipped against an invoice in
     submitted ASNs (drafts and cancelled ASNs excluded); leftover = PO qty −
-    invoiced qty (never below 0)."""
+    GRN qty (never below 0)."""
     key = (name or "").strip().upper()
     sig = (signal or "").strip().upper()
     if not key or not sig:
         raise HTTPException(422, "name and signal are required")
     R = ProcurementRecord
-    clause = (func.upper(R.customer_name) == key) & open_line_clause(R) & (
+    clause = (func.upper(R.customer_name) == key) & _pending_line_clause(R) & (
         func.upper(func.coalesce(R.signal, "")) == sig
     )
     if not db.scalar(select(func.count(R.id)).where(func.upper(R.customer_name) == key)):
         raise HTTPException(404, "Customer not found")
     recs = db.scalars(select(R).where(clause)).all()
 
-    # Buyer = the PO owner (CRM UserId → owner_emp_code) mapped to a portal user.
-    codes = {(r.owner_emp_code or "").strip() for r in recs if r.owner_emp_code}
-    buyer_names: dict[str, str] = {}
-    if codes:
-        for u in db.scalars(select(User).where(User.emp_code.in_(codes))).all():
-            code = (u.emp_code or "").strip()
-            # Prefer staff accounts over portal/employee duplicates of the code.
-            if code and (code not in buyer_names or u.role != "employee"):
-                buyer_names[code] = u.full_name or u.username or u.email
+    buyer_names = _buyer_names(db, {(r.owner_emp_code or "").strip() for r in recs})
 
     invoiced: dict[int, float] = {}
     ids = [r.id for r in recs]
@@ -639,7 +678,6 @@ def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any
     rows: list[dict[str, Any]] = []
     for r in recs:
         code = (r.owner_emp_code or "").strip() or None
-        po_qty = _num_or_none(r.po_qty if r.po_qty is not None else r.qty)
         inv = invoiced.get(r.id, 0.0)
         rows.append({
             "procurement_record_id": r.id,
@@ -651,10 +689,8 @@ def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any
             "material_name": r.material_name,
             "uom": r.uom,
             "signal": r.signal,
-            "po_qty": po_qty,
-            "grn_qty": _num_or_none(r.grn_qty),
+            **_qty_fields(r),
             "invoiced_qty": inv,
-            "leftover_qty": max((po_qty or 0.0) - inv, 0.0) if po_qty is not None else None,
         })
     # Customer-wise → buyer-wise → supplier-wise → PO-wise.
     rows.sort(key=lambda x: (
@@ -711,28 +747,76 @@ def _fmt_cell(v: Any) -> Any:
 
 
 def _add_sheet(wb: Any, title: str, headers: list[str], rows: list[list[Any]]) -> None:
-    from openpyxl.styles import Font
+    """One readable sheet: dark bold wrapped headers, frozen header row, filters,
+    numbers right-aligned with thousands separators, real dates, text left-aligned,
+    and column widths sized to the data (not just the first rows)."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
 
     ws = wb.create_sheet(title=title[:31])
     ws.append(headers)
+    thin = Side(style="thin", color="D0D5DD")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
     for c in ws[1]:
-        c.font = Font(bold=True)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F3864")
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border
+    ws.row_dimensions[1].height = 30
     for row in rows:
         ws.append([_fmt_cell(v) for v in row])
-    # One consistent date format for every date column (some were text before).
+
+    kv = headers == ["Metric", "Value"]  # summary sheets: label / value pairs
     for xl_row in ws.iter_rows(min_row=2):
         for c in xl_row:
-            if isinstance(c.value, datetime):
-                c.number_format = "yyyy-mm-dd hh:mm" if (c.value.hour or c.value.minute) else "yyyy-mm-dd"
-            elif isinstance(c.value, date):
+            v = c.value
+            c.border = border
+            if isinstance(v, datetime):
+                c.number_format = "yyyy-mm-dd hh:mm" if (v.hour or v.minute) else "yyyy-mm-dd"
+                c.alignment = Alignment(horizontal="left" if kv else "center", vertical="center")
+            elif isinstance(v, date):
                 c.number_format = "yyyy-mm-dd"
+                c.alignment = Alignment(horizontal="left" if kv else "center", vertical="center")
+            elif isinstance(v, bool):
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            elif isinstance(v, (int, float)):
+                c.number_format = "#,##0" if float(v).is_integer() else "#,##0.###"
+                c.alignment = Alignment(horizontal="left" if kv else "right", vertical="center")
+            else:
+                c.alignment = Alignment(horizontal="left", vertical="center")
+        if kv:
+            xl_row[0].font = Font(bold=True)
+
     ws.freeze_panes = "A2"
+    if rows and not kv:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows) + 1}"
+
+    def _shown(v: Any) -> int:
+        if v is None:
+            return 0
+        if isinstance(v, datetime):
+            return 16 if (v.hour or v.minute) else 10
+        if isinstance(v, date):
+            return 10
+        if isinstance(v, float):
+            return len(f"{v:,.3f}".rstrip("0").rstrip("."))
+        if isinstance(v, int):
+            return len(f"{v:,}")
+        return len(str(v))
+
     for idx, h in enumerate(headers, start=1):
-        width = max(len(str(h)) + 2, 12)
-        for row in rows[:50]:
-            if idx - 1 < len(row) and row[idx - 1] is not None:
-                width = max(width, min(len(str(row[idx - 1])) + 2, 48))
-        ws.column_dimensions[ws.cell(row=1, column=idx).column_letter].width = width
+        # Header wraps onto 2 lines, so it needs about half its length.
+        width = max(min(len(str(h)), 14) + 3, 10)
+        for row in rows[:3000]:
+            if idx - 1 < len(row):
+                width = max(width, min(_shown(row[idx - 1]) + 3, 55))
+        ws.column_dimensions[get_column_letter(idx)].width = width
+
+
+def _signal_rows(p: dict[str, Any]) -> list[list[Any]]:
+    return [["Green POs", p["green"]], ["Yellow POs", p["yellow"]],
+            ["Red POs", p["red"]], ["Black POs", p["black"]],
+            ["No signal", p.get("no_signal", 0)]]
 
 
 def _workbook_bytes(wb: Any) -> bytes:
@@ -753,7 +837,8 @@ def _xlsx_response(data: bytes, filename: str) -> StreamingResponse:
 
 
 _PENDING_PO_HEADERS = [
-    "PO No", "Supplier", "Material", "Qty", "UOM", "Rate", "Stock", "Signal", "PO Status",
+    "PO No", "Buyer", "Buyer Code", "Supplier", "Material", "Signal",
+    "PO Qty", "GRN Qty", "Leftover Qty", "UOM", "Rate", "Stock", "PO Status",
     "Customer", "Customer PO No", "Customer PO Date", "PO Date",
     "Shipment Date", "Days Overdue", "Follow-ups", "Commitment Date", "Escalation",
 ]
@@ -765,8 +850,10 @@ _OPEN_TASK_HEADERS = [
 
 def _pending_po_sheet_rows(rows: list[dict[str, Any]]) -> list[list[Any]]:
     return [
-        [r["supplier_po_no"], r["supplier_name"], r["material_name"], r["qty"], r["uom"],
-         r.get("rate"), r.get("stock"), r["signal"], r["po_status"],
+        [r["supplier_po_no"], r.get("buyer_name"), r.get("buyer_emp_code"),
+         r["supplier_name"], r["material_name"], r["signal"],
+         r.get("po_qty"), r.get("grn_qty"), r.get("leftover_qty"), r["uom"],
+         r.get("rate"), r.get("stock"), r["po_status"],
          r.get("customer_name"), r.get("customer_po_no"), r.get("customer_po_date"),
          r.get("supplier_date"),
          r["shipment_date"], r["days_overdue"],
@@ -800,8 +887,7 @@ def workload_export(db: Session = Depends(get_db)) -> StreamingResponse:
         ["PO lines", o["pos"]["total"]],
         ["Pending POs", o["pos"]["pending"]],
         ["Overdue POs", o["pos"]["overdue"]],
-        ["Green / Yellow / Red / Black",
-         f'{o["pos"]["green"]} / {o["pos"]["yellow"]} / {o["pos"]["red"]} / {o["pos"]["black"]}'],
+        *_signal_rows(o["pos"]),
         ["Open tasks", o["tasks"]["open"]],
         ["Overdue tasks", o["tasks"]["overdue"]],
         ["Tasks done", o["tasks"]["done"]],
@@ -888,8 +974,7 @@ def workload_user_export(user_id: int, db: Session = Depends(get_db)) -> Streami
         ["Generated", datetime.utcnow()],
         ["PO lines owned", p["total"]], ["Pending POs", p["pending"]],
         ["Overdue POs", p["overdue"]],
-        ["Green / Yellow / Red / Black",
-         f'{p["green"]} / {p["yellow"]} / {p["red"]} / {p["black"]}'],
+        *_signal_rows(p),
         ["Open tasks", t["open"]], ["Overdue tasks", t["overdue"]],
         ["Due today", t["due_today"]], ["Done", t["done"]],
         ["Open escalations", t["escalations"]],
@@ -912,8 +997,7 @@ def workload_customer_export(
         ["Customer", d["customer_name"]], ["Generated", datetime.utcnow()],
         ["Worst signal", d["worst_signal"]], ["Suppliers", d["suppliers"]],
         ["PO lines", p["total"]], ["Pending POs", p["pending"]],
-        ["Green / Yellow / Red / Black",
-         f'{p["green"]} / {p["yellow"]} / {p["red"]} / {p["black"]}'],
+        *_signal_rows(p),
         ["Signal filter", d["signal_filter"] or "ALL"],
     ])
     _add_sheet(wb, "PO Lines", _PENDING_PO_HEADERS,
@@ -923,10 +1007,10 @@ def workload_customer_export(
         _add_sheet(
             wb, f'{d["signal_filter"].title()} Quantities',
             ["Customer", "Buyer", "Buyer Code", "Supplier", "PO No.", "Material", "UOM",
-             "PO Qty", "GRN Qty", "Invoiced Qty", "Leftover Qty"],
+             "PO Qty", "GRN Qty", "Leftover Qty (PO - GRN)", "Invoiced Qty (ASN)"],
             [[x["customer_name"], x["buyer_name"], x["buyer_emp_code"], x["supplier_name"],
               x["supplier_po_no"], x["material_name"], x["uom"], x["po_qty"], x["grn_qty"],
-              x["invoiced_qty"], x["leftover_qty"]] for x in q["rows"]],
+              x["leftover_qty"], x["invoiced_qty"]] for x in q["rows"]],
         )
     slug = "".join(
         ch for ch in (d["customer_name"] or "customer") if ch.isalnum() or ch in " -_"
@@ -944,8 +1028,7 @@ def workload_supplier_export(supplier_id: int, db: Session = Depends(get_db)) ->
         ["Worst signal", d["worst_signal"]],
         ["PO lines", p["total"]], ["Pending POs", p["pending"]],
         ["Overdue POs", p["overdue"]],
-        ["Green / Yellow / Red / Black",
-         f'{p["green"]} / {p["yellow"]} / {p["red"]} / {p["black"]}'],
+        *_signal_rows(p),
         ["Avg follow-ups per line", p["avg_followups"]],
         ["Open tasks", t["open"]], ["Open escalations", t["escalations"]],
         ["Mail incoming / outgoing", f'{m["incoming"]} / {m["outgoing"]}'],

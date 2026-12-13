@@ -118,6 +118,11 @@ export default function WorkloadCustomerDetailPage() {
             <Tile label="Red" value={data.pos.red} accent />
             <Tile label="Black" value={data.pos.black} accent />
           </div>
+          {(data.pos.no_signal ?? 0) > 0 && (
+            <p className="-mt-2 text-xs text-brand-muted">
+              Pending POs also include {data.pos.no_signal} line{data.pos.no_signal === 1 ? "" : "s"} with no signal yet.
+            </p>
+          )}
 
           <div className="grid gap-3 lg:grid-cols-2">
             <SignalDonut

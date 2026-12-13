@@ -419,6 +419,8 @@ export interface WorkloadPoStats {
   red: number;
   black: number;
   avg_followups: number;
+  /** Pending lines with no signal (Green+Yellow+Red+Black+No signal = Pending). */
+  no_signal?: number;
 }
 
 export interface WorkloadTaskStats {
@@ -512,6 +514,11 @@ export interface WorkloadReport {
 export interface WorkloadPendingPo {
   procurement_record_id: number;
   supplier_po_no: string;
+  buyer_name?: string | null;
+  buyer_emp_code?: string | null;
+  po_qty?: number | null;
+  grn_qty?: number | null;
+  leftover_qty?: number | null; // PO qty − GRN qty
   supplier_name?: string | null;
   material_name: string;
   qty?: number | null;
