@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.deps import get_current_staff, require_admin
+from ..core.deps import get_current_staff, require_staff_writer
 from ..database import get_db
 from ..models.supplier import SupplierMaster
 from ..models.supplier_email import SupplierEmail
@@ -114,13 +114,16 @@ def list_emails(
 @router.get("/audit", response_model=list[SupplierEmailAuditOut])
 def list_audit(
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),  # admin-only change log
+    _user: User = Depends(require_staff_writer),  # change log: user, manager, admin
+    scope: StaffScopeDep = None,
     limit: int = Query(200, ge=1, le=1000),
 ):
-    """Who changed which mapping, and what changed. Admin-only."""
-    return db.scalars(
-        select(SupplierEmailAudit).order_by(SupplierEmailAudit.created_at.desc()).limit(limit)
-    ).all()
+    """Who changed which mapping, and what changed (non-admins: their suppliers)."""
+    A = SupplierEmailAudit
+    stmt = select(A).order_by(A.created_at.desc())
+    if scope is not None:
+        stmt = stmt.where(scope.supplier_clause(A.supplier_id, A.supplier_name))
+    return db.scalars(stmt.limit(limit)).all()
 
 
 @router.post("", response_model=SupplierEmailOut, status_code=201)
@@ -157,10 +160,12 @@ def update(
     eid: int,
     payload: SupplierEmailUpdate,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_admin),  # any staff can add a mapping; only admins change it
+    actor: User = Depends(require_staff_writer),  # user, manager and admin can change a mapping
+    scope: StaffScopeDep = None,
 ):
     row = db.get(SupplierEmail, eid)
-    if not row:
+    # Non-admins only touch mappings of suppliers they can see.
+    if not row or (scope is not None and not scope.allows_supplier(row.supplier_name, row.supplier_id)):
         raise HTTPException(404, "Not found")
 
     before = _snapshot(row)
@@ -170,6 +175,8 @@ def update(
     # inactive must still work (fix a typo, deactivate the mapping); only
     # re-pointing a mapping at a different supplier requires an active one.
     supplier = _load_supplier(db, supplier_id, require_active=supplier_id != row.supplier_id)
+    if scope is not None and not scope.allows_supplier(supplier.supplier_name, supplier.id):
+        raise HTTPException(404, "Supplier not found")
     target_active = data.get("is_active", row.is_active)
     if target_active and _active_mapping_exists(db, supplier.id, except_id=row.id):
         raise HTTPException(409, "Active email mapping already exists for this supplier")
@@ -194,10 +201,11 @@ def update(
 def delete(
     eid: int,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_admin),  # delete is admin-only
+    actor: User = Depends(require_staff_writer),  # user, manager and admin can delete
+    scope: StaffScopeDep = None,
 ):
     row = db.get(SupplierEmail, eid)
-    if not row:
+    if not row or (scope is not None and not scope.allows_supplier(row.supplier_name, row.supplier_id)):
         raise HTTPException(404, "Not found")
     supplier_id = row.supplier_id
     snapshot = {f: {"old": v, "new": None} for f, v in _snapshot(row).items()}
