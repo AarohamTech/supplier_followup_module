@@ -269,7 +269,6 @@ export const MR: Record<string, string> = {
   "Cancellation requested": "रद्द करण्याची विनंती पाठवली",
   "Cancel rejected": "रद्द करणे नाकारले",
   "ERP rejected": "ERP ने नाकारले",
-  "{n} line(s) selected across {p} PO(s)": "{p} PO मधील {n} ओळी निवडल्या",
   "Select all cancellable lines on this page": "या पानावरील रद्द करता येणाऱ्या सर्व ओळी निवडा",
   "Send cancel request ({n})": "रद्द करण्याची विनंती पाठवा ({n})",
   "Enter the reason for cancellation.": "रद्द करण्याचे कारण लिहा.",

@@ -66,35 +66,6 @@ export function CancelStatusCell({
   );
 }
 
-export function CancelSelectionBar({
-  lines,
-  onClear,
-  onCancel,
-}: {
-  lines: OrderLine[];
-  onClear: () => void;
-  onCancel: () => void;
-}) {
-  const { t } = useT();
-  if (lines.length === 0) return null;
-  const pos = new Set(lines.map((l) => `${l.supplier_po_no}|${(l.supplier_name || "").toUpperCase()}`)).size;
-  return (
-    <div className="card sticky top-2 z-30 flex flex-wrap items-center gap-3 border-signal-red/30 bg-red-50/60 p-3 text-sm">
-      <span className="font-semibold text-brand-dark">
-        {t("{n} line(s) selected across {p} PO(s)", { n: lines.length, p: pos })}
-      </span>
-      <button type="button" onClick={onClear} className="btn-outline text-xs">{t("Clear")}</button>
-      <button
-        type="button"
-        onClick={onCancel}
-        className="ml-auto inline-flex items-center gap-1 rounded-md bg-signal-red px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
-      >
-        <Ban size={13} /> {t("Request cancellation")}
-      </button>
-    </div>
-  );
-}
-
 export function CancelRequestDialog({
   lines,
   submit,

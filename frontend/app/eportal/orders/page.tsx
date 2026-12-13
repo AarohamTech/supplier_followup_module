@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { fmtQtyUom } from "@/lib/format";
 import type { OrderLine } from "@/lib/types";
 import Pager from "@/components/ui/Pager";
-import { CancelRequestDialog, CancelSelectionBar, CancelStatusCell, canCancel } from "@/components/po/CancelLines";
+import { CancelRequestDialog, CancelStatusCell } from "@/components/po/CancelLines";
 import { useT } from "@/lib/i18n";
 
 const SIZE = 50;
@@ -134,8 +134,7 @@ export default function EmployeeOrdersPage() {
   }
   const show = (key: string) => visibleCols.has(key);
 
-  // Cancellation: lines selected (kept across pages) and the dialog's lines.
-  const [selected, setSelected] = useState<Map<number, OrderLine>>(new Map());
+  // Cancellation: the line whose Cancel button was clicked.
   const [dialogLines, setDialogLines] = useState<OrderLine[] | null>(null);
   const [cancelOverride, setCancelOverride] = useState<Record<number, string>>({});
 
@@ -172,32 +171,11 @@ export default function EmployeeOrdersPage() {
 
   const cancelStatusOf = (r: OrderLine) =>
     (cancelOverride[r.procurement_record_id] ?? r.cancellation_status ?? "").toUpperCase();
-  const selectable = rows.filter((r) => canCancel(r, cancelStatusOf(r)));
-  const allOnPage = selectable.length > 0 && selectable.every((r) => selected.has(r.procurement_record_id));
-
-  function toggleLine(r: OrderLine) {
-    setSelected((cur) => {
-      const next = new Map(cur);
-      if (next.has(r.procurement_record_id)) next.delete(r.procurement_record_id);
-      else next.set(r.procurement_record_id, r);
-      return next;
-    });
-  }
-
-  function togglePage() {
-    setSelected((cur) => {
-      const next = new Map(cur);
-      selectable.forEach((r) => (allOnPage ? next.delete(r.procurement_record_id) : next.set(r.procurement_record_id, r)));
-      return next;
-    });
-  }
-
   function cancelRequested(lineIds: number[]) {
     setCancelOverride((cur) => ({ ...cur, ...Object.fromEntries(lineIds.map((id) => [id, "PENDING"])) }));
-    setSelected(new Map());
   }
 
-  const visibleCount = COLUMNS.filter((c) => show(c.key)).length + 2; // + select + Cancel
+  const visibleCount = COLUMNS.filter((c) => show(c.key)).length + 1; // + Cancel
 
   return (
     <div className="page-stack">
@@ -253,12 +231,6 @@ export default function EmployeeOrdersPage() {
         </div>
       </div>
 
-      <CancelSelectionBar
-        lines={Array.from(selected.values())}
-        onClear={() => setSelected(new Map())}
-        onCancel={() => setDialogLines(Array.from(selected.values()))}
-      />
-
       {loading ? (
         <div className="card p-6 text-center text-sm text-brand-muted">
           <Loader2 className="inline animate-spin" size={16} /> {t("Loading…")}
@@ -269,15 +241,6 @@ export default function EmployeeOrdersPage() {
             <table className="w-full min-w-[1080px] text-xs">
               <thead className="bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
                 <tr>
-                  <th className="w-8 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label={t("Select all cancellable lines on this page")}
-                      checked={allOnPage}
-                      disabled={selectable.length === 0}
-                      onChange={togglePage}
-                    />
-                  </th>
                   {show("customer") && <th className="px-3 py-2">{t("Customer")}</th>}
                   {show("material") && <th className="px-3 py-2">{t("Material")}</th>}
                   {show("qty") && <th className="px-3 py-2 text-right">{t("Ordered Qty")}</th>}
@@ -308,15 +271,6 @@ export default function EmployeeOrdersPage() {
                 )}
                 {rows.map((r) => (
                   <tr key={r.procurement_record_id} className={`hover:bg-subtle/50 ${r.closed ? "opacity-60" : ""}`}>
-                    <td className="px-3 py-2">
-                      <input
-                        type="checkbox"
-                        aria-label={r.material_name}
-                        checked={selected.has(r.procurement_record_id)}
-                        disabled={!canCancel(r, cancelStatusOf(r))}
-                        onChange={() => toggleLine(r)}
-                      />
-                    </td>
                     {show("customer") && (
                       <td className="max-w-[170px] px-3 py-2">
                         {r.customer_name ? (
