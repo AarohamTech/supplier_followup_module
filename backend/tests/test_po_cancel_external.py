@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models import ProcurementRecord
+from app.models import PoCancelRequest, ProcurementRecord
 from app.services import po_cancel_service as pcs
 from app.services.crm_config import CrmConfig
 
@@ -39,15 +39,24 @@ CFG = CrmConfig(base_url="http://crm.test:8599/", desk_id="102", login_email="u@
                 login_password="p", device_id="102")
 
 
+def _payload(db, rows, company_id="102"):
+    req = PoCancelRequest(request_id="HC-CXL-20260903-00001", created_by="E1",
+                          created_by_name="Ninad", remark="dup", line_ids=[r.id for r in rows],
+                          created_at=datetime(2026, 9, 3, 10, 0))
+    db.add(req)
+    db.commit()
+    return pcs.build_cancel_payload(db, req, rows, company_id=company_id)
+
+
 def _row(db, *, crm="2627-001703", raw=None, **over):
-    r = ProcurementRecord(
+    fields = dict(
         crm_no=crm, material_name="BLIND SLEEVE", supplier_po_no="000449",
         supplier_name="VEDANT TOOLS PVT LTD", supplier_date=date(2026, 6, 14),
         po_short_ref="2627-001703", po_trn_no="118262770111005059", qty=1800,
         customer_name="SHRIRAM FOUNDRY PVT LTD - DEWAS", po_no="119262770111000130",
         po_date=date(2026, 6, 10), po_status="APPROVED", crm_raw=raw, owner_emp_code="E1",
-        **over,
     )
+    r = ProcurementRecord(**{**fields, **over})
     db.add(r)
     db.commit()
     return r
@@ -57,20 +66,52 @@ class PayloadTests(unittest.TestCase):
     def test_raw_feed_row_is_forwarded_verbatim(self):
         with _temp_db() as db:
             r = _row(db, raw=RAW)
-            body = pcs.build_cancel_payload(
-                [r], company_id="102", supplier_po_no="000449",
-                supplier_name="VEDANT TOOLS PVT LTD", requested_by="E1", remark="dup",
-                requested_at=datetime(2026, 9, 3, 10, 0),
-            )
+            body = _payload(db, [r])
+        self.assertEqual(body["RequestId"], "HC-CXL-20260903-00001")
         self.assertEqual(body["CompanyId"], "102")
-        self.assertEqual(body["PoShortRefTrnNo"], "2627-001703")
-        self.assertEqual(body["RequestedAt"], "2026-09-03T10:00:00Z")
-        line = body["Lines"][0]
-        self.assertEqual(line["CrmNo"], "2627-001703")
-        self.assertEqual(line["CustomerPoNo"], "119262770111000130")
+        self.assertEqual(body["CreatedBy"], "E1")
+        self.assertEqual(body["CreatedByName"], "Ninad")
+        self.assertEqual(body["CreatedAt"], "2026-09-03T10:00:00Z")
+        self.assertEqual(body["Remark"], "dup")
+        po = body["Pos"][0]
+        self.assertEqual(po["PoNo"], "000449")
+        self.assertEqual(po["PoShortRefTrnNo"], "2627-001703")
+        self.assertEqual(po["PoRefTrnNo"], "118262770111005059")
+        self.assertEqual(po["PoDate"], "2026-06-14")
+        self.assertEqual(po["CancelType"], "FULL")
+        line = po["Lines"][0]
+        self.assertEqual(line["LineId"], r.id)
         # every original field, including ones we never mapped to a column
         self.assertEqual(line["CrmFields"], RAW)
         self.assertEqual(line["CrmFields"]["SomeUnmappedField"], "kept verbatim")
+
+    def test_lines_are_grouped_per_po_with_full_or_partial(self):
+        with _temp_db() as db:
+            a1 = _row(db, raw=RAW, crm="A1")
+            a2 = _row(db, raw=RAW, crm="A2")
+            b1 = _row(db, raw=RAW, crm="B1", supplier_po_no="000512", supplier_name="SAI ENGG")
+            body = _payload(db, [a1, b1])
+        self.assertEqual([p["PoNo"] for p in body["Pos"]], ["000449", "000512"])
+        self.assertEqual(body["Pos"][0]["CancelType"], "PARTIAL")  # a2 not included
+        self.assertEqual(body["Pos"][1]["CancelType"], "FULL")
+        self.assertEqual([ln["LineId"] for ln in body["Pos"][0]["Lines"]], [a1.id])
+        self.assertIsNotNone(a2.id)
+
+    def test_material_codes_and_ref_trn_no_are_explicit_line_fields(self):
+        raw = {**RAW, "CustMaterialCode": 1011313343, "PoMaterialCode": 1011325383}
+        with _temp_db() as db:
+            r = _row(db, raw=raw)
+            line = _payload(db, [r])["Pos"][0]["Lines"][0]
+        self.assertEqual(line["CustMaterialCode"], 1011313343)
+        self.assertEqual(line["PoMaterialCode"], 1011325383)
+        self.assertEqual(line["RefTrnNo"], "119262770111000130")
+
+    def test_po_material_code_zero_is_sent_as_null(self):
+        raw = {**RAW, "CustMaterialCode": 1011313343, "PoMaterialCode": 0}
+        with _temp_db() as db:
+            r = _row(db, raw=raw)
+            line = _payload(db, [r])["Pos"][0]["Lines"][0]
+        self.assertIsNone(line["PoMaterialCode"])
 
     def test_legacy_rows_rebuild_the_crm_fields_from_columns(self):
         with _temp_db() as db:
@@ -125,7 +166,7 @@ class OutboundTests(unittest.TestCase):
         self.assertEqual(url, "http://crm.test:8599/api/crm/PoCancelRequest")
         self.assertEqual(headers["Authorization"], "Bearer tok123")
         self.assertEqual(body["Remark"], "Material no longer required")
-        self.assertEqual(body["Lines"][0]["CrmFields"]["PoStatus"], "APPROVED")
+        self.assertEqual(body["Pos"][0]["Lines"][0]["CrmFields"]["PoStatus"], "APPROVED")
 
     def test_401_forces_one_token_refresh(self):
         tokens = []

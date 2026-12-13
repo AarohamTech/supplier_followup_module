@@ -272,6 +272,8 @@ def material_lines(
             "stock": float(r.stock) if r.stock is not None else None,
             "owner_emp_code": r.owner_emp_code,
             "cancellation_status": r.cancellation_status,
+            "cancel_request_id": r.cancel_request_id,
+            "cancel_decision_remark": r.cancel_decision_remark,
             "escalation_level": r.escalation_level,
             # po_remark = the remark from the CRM feed (shown as "Customer
             # Remark"); last_supplier_reply = what the supplier last said.
@@ -333,7 +335,7 @@ def _material(r: ProcurementRecord) -> dict[str, Any]:
 
 def cancel_requests(db: Session) -> list[dict[str, Any]]:
     """Every PO line where a cancellation was ever requested (PENDING = awaiting
-    ERP confirmation, CANCELLED = confirmed), newest request first — the admin
+    the ERP, CANCELLED = ERP approved, REJECTED = ERP declined), newest first — the admin
     'Cancel Requests' page and its export."""
     R = ProcurementRecord
     rows = db.scalars(
@@ -354,6 +356,10 @@ def cancel_requests(db: Session) -> list[dict[str, Any]]:
             "cancel_requested_by": r.cancel_requested_by,
             "cancel_requested_at": _as_dt(r.cancel_requested_at),
             "cancel_remark": r.cancel_remark,
+            "cancel_request_id": r.cancel_request_id,
+            "cancel_decided_by": r.cancel_decided_by,
+            "cancel_decided_at": r.cancel_decided_at,
+            "cancel_decision_remark": r.cancel_decision_remark,
             "closed": not is_open_line(r),
         }
         for r in rows

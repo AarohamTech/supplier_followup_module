@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Ban, ClipboardList, Columns3, Loader2 } from "@/components/icons";
+import { ClipboardList, Columns3, Loader2 } from "@/components/icons";
 
 import { api } from "@/lib/api";
 import { fmtQtyUom } from "@/lib/format";
 import type { OrderLine } from "@/lib/types";
 import Pager from "@/components/ui/Pager";
+import { CancelRequestDialog, CancelSelectionBar, CancelStatusCell, canCancel } from "@/components/po/CancelLines";
 import { useT } from "@/lib/i18n";
 
 const SIZE = 50;
@@ -133,10 +134,9 @@ export default function EmployeeOrdersPage() {
   }
   const show = (key: string) => visibleCols.has(key);
 
-  const [confirmLine, setConfirmLine] = useState<OrderLine | null>(null);
-  const [remark, setRemark] = useState("");
-  const [requesting, setRequesting] = useState(false);
-  const [cancelError, setCancelError] = useState<string | null>(null);
+  // Cancellation: lines selected (kept across pages) and the dialog's lines.
+  const [selected, setSelected] = useState<Map<number, OrderLine>>(new Map());
+  const [dialogLines, setDialogLines] = useState<OrderLine[] | null>(null);
   const [cancelOverride, setCancelOverride] = useState<Record<number, string>>({});
 
   useEffect(() => {
@@ -170,26 +170,34 @@ export default function EmployeeOrdersPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function confirmCancel() {
-    if (!confirmLine) return;
-    setRequesting(true);
-    setCancelError(null);
-    try {
-      await api.eportalOrderLineCancel(confirmLine.procurement_record_id, remark.trim());
-      setCancelOverride((cur) => ({ ...cur, [confirmLine.procurement_record_id]: "PENDING" }));
-      setConfirmLine(null);
-      setRemark("");
-    } catch (e) {
-      setCancelError((e as Error).message);
-    } finally {
-      setRequesting(false);
-    }
-  }
-
   const cancelStatusOf = (r: OrderLine) =>
     (cancelOverride[r.procurement_record_id] ?? r.cancellation_status ?? "").toUpperCase();
+  const selectable = rows.filter((r) => canCancel(r, cancelStatusOf(r)));
+  const allOnPage = selectable.length > 0 && selectable.every((r) => selected.has(r.procurement_record_id));
 
-  const visibleCount = COLUMNS.filter((c) => show(c.key)).length + 1; // + Cancel
+  function toggleLine(r: OrderLine) {
+    setSelected((cur) => {
+      const next = new Map(cur);
+      if (next.has(r.procurement_record_id)) next.delete(r.procurement_record_id);
+      else next.set(r.procurement_record_id, r);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setSelected((cur) => {
+      const next = new Map(cur);
+      selectable.forEach((r) => (allOnPage ? next.delete(r.procurement_record_id) : next.set(r.procurement_record_id, r)));
+      return next;
+    });
+  }
+
+  function cancelRequested(lineIds: number[]) {
+    setCancelOverride((cur) => ({ ...cur, ...Object.fromEntries(lineIds.map((id) => [id, "PENDING"])) }));
+    setSelected(new Map());
+  }
+
+  const visibleCount = COLUMNS.filter((c) => show(c.key)).length + 2; // + select + Cancel
 
   return (
     <div className="page-stack">
@@ -245,6 +253,12 @@ export default function EmployeeOrdersPage() {
         </div>
       </div>
 
+      <CancelSelectionBar
+        lines={Array.from(selected.values())}
+        onClear={() => setSelected(new Map())}
+        onCancel={() => setDialogLines(Array.from(selected.values()))}
+      />
+
       {loading ? (
         <div className="card p-6 text-center text-sm text-brand-muted">
           <Loader2 className="inline animate-spin" size={16} /> {t("Loading…")}
@@ -255,6 +269,15 @@ export default function EmployeeOrdersPage() {
             <table className="w-full min-w-[1080px] text-xs">
               <thead className="bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
                 <tr>
+                  <th className="w-8 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      aria-label={t("Select all cancellable lines on this page")}
+                      checked={allOnPage}
+                      disabled={selectable.length === 0}
+                      onChange={togglePage}
+                    />
+                  </th>
                   {show("customer") && <th className="px-3 py-2">{t("Customer")}</th>}
                   {show("material") && <th className="px-3 py-2">{t("Material")}</th>}
                   {show("qty") && <th className="px-3 py-2 text-right">{t("Ordered Qty")}</th>}
@@ -285,6 +308,15 @@ export default function EmployeeOrdersPage() {
                 )}
                 {rows.map((r) => (
                   <tr key={r.procurement_record_id} className={`hover:bg-subtle/50 ${r.closed ? "opacity-60" : ""}`}>
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label={r.material_name}
+                        checked={selected.has(r.procurement_record_id)}
+                        disabled={!canCancel(r, cancelStatusOf(r))}
+                        onChange={() => toggleLine(r)}
+                      />
+                    </td>
                     {show("customer") && (
                       <td className="max-w-[170px] px-3 py-2">
                         {r.customer_name ? (
@@ -349,21 +381,7 @@ export default function EmployeeOrdersPage() {
                     {show("receipt") && <td className="px-3 py-2"><ReceiptChip status={r.receipt_status} /></td>}
                     {show("escalation") && <td className="px-3 py-2 whitespace-nowrap">{r.escalation_level || "—"}</td>}
                     <td className="px-3 py-2 text-right">
-                      {r.closed ? (
-                        <span className="text-brand-muted">—</span>
-                      ) : cancelStatusOf(r) === "CANCELLED" ? (
-                        <span className="inline-flex rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-signal-red ring-1 ring-inset ring-red-100">{t("Cancelled")}</span>
-                      ) : cancelStatusOf(r) === "PENDING" ? (
-                        <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-inset ring-amber-100">{t("Pending cancellation")}</span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => { setConfirmLine(r); setRemark(""); setCancelError(null); }}
-                          className="inline-flex items-center gap-1 rounded-md border border-brand-border px-2 py-1 text-[11px] font-medium text-signal-red hover:bg-red-50"
-                        >
-                          <Ban size={12} /> Cancel
-                        </button>
-                      )}
+                      <CancelStatusCell line={r} status={cancelStatusOf(r)} onCancel={() => setDialogLines([r])} />
                     </td>
                   </tr>
                 ))}
@@ -374,46 +392,13 @@ export default function EmployeeOrdersPage() {
         </>
       )}
 
-      {confirmLine && (
-        <div className="modal-overlay fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={() => !requesting && setConfirmLine(null)}>
-          <div className="modal-panel bg-card rounded-lg shadow-xl w-full max-w-sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="border-b border-brand-border px-5 py-3 font-semibold text-sm">{t("Cancel material")}</div>
-            <div className="px-5 py-4 space-y-2 text-sm">
-              <p>
-                Request cancellation for <span className="font-semibold">{confirmLine.material_name}</span> on PO{" "}
-                <span className="font-semibold">{confirmLine.po_short_ref || confirmLine.supplier_po_no}</span>
-                {confirmLine.supplier_name ? <> ({confirmLine.supplier_name})</> : null}?
-              </p>
-              <p className="text-xs text-brand-muted">
-                Only this material line is marked <span className="font-medium">Pending cancellation</span> until the ERP confirms.
-              </p>
-              <label className="block text-sm">
-                <span className="text-xs text-brand-muted">{t("Remark (reason — sent to the ERP)")}</span>
-                <textarea
-                  className="mt-1 w-full rounded-md border border-brand-border px-3 py-2 text-sm outline-none focus:border-signal-red"
-                  rows={3}
-                  maxLength={500}
-                  value={remark}
-                  onChange={(e) => setRemark(e.target.value)}
-                  placeholder={t("e.g. Material no longer required / duplicate order")}
-                />
-              </label>
-              {cancelError && <p className="text-xs text-signal-red">{cancelError}</p>}
-            </div>
-            <div className="border-t border-brand-border px-5 py-3 flex items-center justify-end gap-2">
-              <button type="button" disabled={requesting} onClick={() => setConfirmLine(null)} className="btn-outline text-xs">{t("Back")}</button>
-              <button
-                type="button"
-                disabled={requesting}
-                onClick={confirmCancel}
-                className="inline-flex items-center gap-1 rounded-md bg-signal-red px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
-              >
-                {requesting ? <Loader2 size={13} className="animate-spin" /> : <Ban size={13} />}
-                {requesting ? t("Requesting…") : t("Yes, request cancellation")}
-              </button>
-            </div>
-          </div>
-        </div>
+      {dialogLines && (
+        <CancelRequestDialog
+          lines={dialogLines}
+          submit={api.eportalCreateCancelRequest}
+          onClose={() => setDialogLines(null)}
+          onDone={(res) => cancelRequested(res.lines.map((l) => l.LineId))}
+        />
       )}
     </div>
   );

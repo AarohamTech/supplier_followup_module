@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Ban, Loader2 } from "@/components/icons";
 
 import { api } from "@/lib/api";
@@ -9,7 +9,8 @@ import type { PoCancelRequestRow } from "@/lib/types";
 import PageHeader from "@/components/layout/PageHeader";
 import { ExportButton } from "@/components/reports/WorkloadShared";
 
-const STATUS_TABS = ["", "PENDING", "CANCELLED"];
+const STATUS_TABS = ["", "PENDING", "CANCELLED", "REJECTED"];
+const TAB_LABEL: Record<string, string> = { "": "All", PENDING: "Pending", CANCELLED: "Cancelled", REJECTED: "Rejected" };
 
 function fmtDateTime(d?: string | null) {
   if (!d) return "—";
@@ -26,29 +27,47 @@ export default function CancelRequestsPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!isAdmin) {
       setLoading(false);
       return;
     }
-    let cancelled = false;
     api
       .poViewCancelRequests()
-      .then((r) => !cancelled && setRows(r.items))
-      .catch((e) => !cancelled && setError((e as Error).message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
+      .then((r) => setRows(r.items))
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setLoading(false));
   }, [isAdmin]);
+
+  useEffect(load, [load]);
+
+  async function resend(requestId: string) {
+    setResending(requestId);
+    setNotice(null);
+    setError(null);
+    try {
+      const r = await api.poViewResendCancelRequest(requestId);
+      setNotice(
+        r.external.raised
+          ? `${requestId} sent to the ERP${r.external.erp_request_no ? ` (${r.external.erp_request_no})` : ""}.`
+          : `${requestId} not delivered: ${r.external.reason || "unknown error"}.`,
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setResending(null);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (status && (r.cancellation_status || "").toUpperCase() !== status) return false;
       if (!q) return true;
-      return `${r.supplier_po_no ?? ""} ${r.po_short_ref ?? ""} ${r.supplier_name ?? ""} ${r.material_name} ${r.customer_name ?? ""} ${r.cancel_requested_by ?? ""}`
+      return `${r.supplier_po_no ?? ""} ${r.po_short_ref ?? ""} ${r.supplier_name ?? ""} ${r.material_name} ${r.customer_name ?? ""} ${r.cancel_requested_by ?? ""} ${r.cancel_request_id ?? ""}`
         .toLowerCase()
         .includes(q);
     });
@@ -67,7 +86,7 @@ export default function CancelRequestsPage() {
     <div className="page-stack">
       <PageHeader
         title="Cancel Requests"
-        description="Every PO cancellation request — who raised it, why, and whether the ERP confirmed it."
+        description="Every PO cancellation request — who raised it, why, and whether the ERP approved or rejected it."
         icon={Ban}
         tone="red"
         actions={
@@ -79,11 +98,12 @@ export default function CancelRequestsPage() {
       />
 
       {error && <div className="card p-3 text-xs text-signal-red">{error}</div>}
+      {notice && <div className="card p-3 text-xs text-brand-dark">{notice}</div>}
 
       <div className="card flex flex-wrap items-center gap-2 p-3">
         <input
           className="border border-brand-border rounded px-3 py-2 text-sm w-full max-w-xs"
-          placeholder="Search PO / supplier / material / requester…"
+          placeholder="Search PO / supplier / material / requester / request ID…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -98,7 +118,7 @@ export default function CancelRequestsPage() {
                   : "border-brand-border text-brand-muted hover:bg-subtle"
               }`}
             >
-              {s === "" ? "All" : s === "PENDING" ? "Pending" : "Cancelled"}
+              {TAB_LABEL[s]}
             </button>
           ))}
         </div>
@@ -113,7 +133,7 @@ export default function CancelRequestsPage() {
         </div>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[960px] text-xs">
+          <table className="w-full min-w-[1200px] text-xs">
             <thead className="bg-subtle text-left text-[10px] uppercase tracking-wider text-brand-muted">
               <tr>
                 <th className="px-3 py-2">PO No</th>
@@ -125,12 +145,14 @@ export default function CancelRequestsPage() {
                 <th className="px-3 py-2">Requested by</th>
                 <th className="px-3 py-2">Requested at</th>
                 <th className="px-3 py-2">Reason</th>
+                <th className="px-3 py-2">Request ID</th>
+                <th className="px-3 py-2">ERP decision</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-brand-border">
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-brand-muted">
+                  <td colSpan={11} className="px-4 py-8 text-center text-brand-muted">
                     No cancellation requests{status ? ` with status ${status}` : ""}.
                   </td>
                 </tr>
@@ -156,6 +178,8 @@ export default function CancelRequestsPage() {
                   <td className="px-3 py-2">
                     {(r.cancellation_status || "").toUpperCase() === "CANCELLED" ? (
                       <span className="inline-flex rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-signal-red ring-1 ring-inset ring-red-100">Cancelled</span>
+                    ) : (r.cancellation_status || "").toUpperCase() === "REJECTED" ? (
+                      <span className="inline-flex rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-muted ring-1 ring-inset ring-gray-200">Rejected</span>
                     ) : (
                       <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-inset ring-amber-100">Pending</span>
                     )}
@@ -164,6 +188,32 @@ export default function CancelRequestsPage() {
                   <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(r.cancel_requested_at)}</td>
                   <td className="max-w-[240px] px-3 py-2">
                     <div className="truncate" title={r.cancel_remark || undefined}>{r.cancel_remark || "—"}</div>
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <div className="font-mono">{r.cancel_request_id || "—"}</div>
+                    {r.cancel_request_id && (r.cancellation_status || "").toUpperCase() === "PENDING" && (
+                      <button
+                        type="button"
+                        disabled={resending === r.cancel_request_id}
+                        onClick={() => resend(r.cancel_request_id as string)}
+                        className="mt-0.5 text-[11px] font-medium text-signal-red hover:underline disabled:opacity-50"
+                        title="Send this request to the ERP again"
+                      >
+                        {resending === r.cancel_request_id ? "Resending…" : "Resend to ERP"}
+                      </button>
+                    )}
+                  </td>
+                  <td className="max-w-[220px] px-3 py-2">
+                    {r.cancel_decided_at ? (
+                      <>
+                        <div className="truncate" title={r.cancel_decision_remark || undefined}>{r.cancel_decision_remark || "—"}</div>
+                        <div className="text-[10px] text-brand-muted">
+                          {r.cancel_decided_by || "ERP"} · {fmtDateTime(r.cancel_decided_at)}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-brand-muted">—</span>
+                    )}
                   </td>
                 </tr>
               ))}

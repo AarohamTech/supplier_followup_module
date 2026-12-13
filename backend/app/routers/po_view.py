@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..core.deps import get_current_user, require_admin, require_writer
@@ -38,10 +38,55 @@ class PoCancelIn(BaseModel):
     remark: str | None = None
 
 
+class CancelRequestIn(BaseModel):
+    """Lines to cancel (any number of POs) and the reason sent to the ERP."""
+    line_ids: list[int] = Field(min_length=1, max_length=po_cancel_service.MAX_LINES)
+    remark: str = Field(min_length=1, max_length=500)
+    # Optional per-line reason; defaults to `remark`.
+    line_remarks: dict[int, str] | None = None
+
+
+def _cancel_http(exc: po_cancel_service.CancelRequestError) -> HTTPException:
+    return HTTPException(exc.status, exc.detail())
+
+
+def _who(user: User) -> dict:
+    return {
+        "requested_by": user.emp_code or user.email,
+        "requested_by_name": user.full_name or user.email,
+        "requested_by_user_id": user.id,
+    }
+
+
 @router.get("/cancel-requests", dependencies=[Depends(require_admin)])
 def cancel_requests(db: Session = Depends(get_db)) -> dict:
     items = po_view_service.cancel_requests(db)
     return {"items": items, "total": len(items)}
+
+
+@router.post("/cancel-requests", status_code=201)
+def create_cancel_request(
+    payload: CancelRequestIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    staff: StaffScopeDep = None,
+) -> dict:
+    """Cancel any set of material lines, across POs, in one ERP request.
+    Admins: any line; users/managers: only their own lines (404 otherwise)."""
+    who = _who(user)
+    try:
+        return po_cancel_service.create_cancel_request(
+            db,
+            line_ids=payload.line_ids,
+            created_by=who["requested_by"],
+            created_by_name=who["requested_by_name"],
+            created_by_user_id=who["requested_by_user_id"],
+            remark=payload.remark,
+            line_remarks=payload.line_remarks,
+            scope_clause=_scope(staff),
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise _cancel_http(exc) from exc
 
 
 @router.get("/cancel-requests/export", dependencies=[Depends(require_admin)])
@@ -58,7 +103,8 @@ def cancel_requests_export(db: Session = Depends(get_db)):
     ws.title = "Cancel Requests"
     headers = [
         "PO No", "PO Ref", "Supplier", "Material", "Qty", "UOM", "Customer",
-        "Status", "Requested By", "Requested At", "Reason", "Closed",
+        "Status", "Requested By", "Requested At", "Reason", "Request ID",
+        "ERP Decision By", "ERP Decision At", "ERP Remark", "Closed",
     ]
     ws.append(headers)
     for c in ws[1]:
@@ -70,7 +116,9 @@ def cancel_requests_export(db: Session = Depends(get_db)):
             r["material_name"], r["qty"], r["uom"], r["customer_name"],
             r["cancellation_status"], r["cancel_requested_by"],
             at.strftime("%Y-%m-%d %H:%M") if isinstance(at, datetime) else at,
-            r["cancel_remark"], "YES" if r["closed"] else "",
+            r["cancel_remark"], r["cancel_request_id"], r["cancel_decided_by"],
+            r["cancel_decided_at"].strftime("%Y-%m-%d %H:%M") if isinstance(r["cancel_decided_at"], datetime) else r["cancel_decided_at"],
+            r["cancel_decision_remark"], "YES" if r["closed"] else "",
         ])
     ws.freeze_panes = "A2"
     buf = BytesIO()
@@ -141,13 +189,16 @@ def request_line_cancel(
 ) -> dict:
     """Material-wise cancellation: one PO line, with the requester's remark.
     Admins can cancel any line; users/managers only their own (404 otherwise)."""
-    result = po_cancel_service.request_line_cancellation(
-        db,
-        record_id=record_id,
-        requested_by=user.email,
-        remark=payload.remark if payload else None,
-        scope_clause=_scope(staff),
-    )
+    try:
+        result = po_cancel_service.request_line_cancellation(
+            db,
+            record_id=record_id,
+            remark=payload.remark if payload else None,
+            scope_clause=_scope(staff),
+            **_who(user),
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise _cancel_http(exc) from exc
     if result is None:
         raise HTTPException(404, "PO line not found")
     return result
@@ -180,15 +231,36 @@ def request_cancel(
 ) -> dict:
     """Raise a cancellation for the whole PO. Admins: all lines, any owner;
     users/managers: only their own lines of that PO (404 if they own none)."""
-    result = po_cancel_service.request_cancellation(
-        db,
-        supplier_po_no=supplier_po_no,
-        supplier_name=supplier_name,
-        requested_by=user.email,
-        owner_emp_code=None,
-        remark=payload.remark if payload else None,
-        scope_clause=_scope(staff),
-    )
+    try:
+        result = po_cancel_service.request_cancellation(
+            db,
+            supplier_po_no=supplier_po_no,
+            supplier_name=supplier_name,
+            owner_emp_code=None,
+            remark=payload.remark if payload else None,
+            scope_clause=_scope(staff),
+            **_who(user),
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise _cancel_http(exc) from exc
     if result is None:
         raise HTTPException(404, "PO not found")
     return result
+
+
+@router.get("/cancel-requests/{request_id}", dependencies=[Depends(require_admin)])
+def cancel_request_detail(request_id: str, db: Session = Depends(get_db)) -> dict:
+    """One request: what was sent, the ERP acknowledgement and each line's decision."""
+    detail = po_cancel_service.request_detail(db, request_id)
+    if detail is None:
+        raise HTTPException(404, f"Unknown RequestId {request_id}")
+    return detail
+
+
+@router.post("/cancel-requests/{request_id}/resend", dependencies=[Depends(require_admin)])
+def resend_cancel_request(request_id: str, db: Session = Depends(get_db)) -> dict:
+    """Send a request to the ERP again (e.g. it failed), for its still-pending lines."""
+    try:
+        return po_cancel_service.resend_cancel_request(db, request_id)
+    except po_cancel_service.CancelRequestError as exc:
+        raise _cancel_http(exc) from exc

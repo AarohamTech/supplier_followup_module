@@ -118,7 +118,8 @@ class OrdersAccessTests(unittest.TestCase):
         self.db.expire_all()
         rec = self.db.get(ProcurementRecord, rec_id)
         self.assertEqual(rec.cancellation_status, "PENDING")
-        self.assertEqual(rec.cancel_requested_by, "asha@corp.com")
+        # Recorded as the employee code (the ERP request's CreatedBy); email only without one.
+        self.assertEqual(rec.cancel_requested_by, "E1")
         self.assertEqual(rec.cancel_remark, "not needed")
 
     def test_user_can_cancel_their_own_whole_po(self):
@@ -136,6 +137,24 @@ class OrdersAccessTests(unittest.TestCase):
         self.assertEqual(r.status_code, 404, r.text)
         self.assertEqual(self._status("PO-E2-A"), [None])
         self.assertEqual(self._status("PO-E2-B"), [None])
+
+    def test_multi_line_request_is_scoped_too(self):
+        self.as_user(self.user)
+        mine = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E1-A").one().id
+        other = self.db.query(ProcurementRecord).filter_by(supplier_po_no="PO-E2-A").one().id
+        r = self.client.post("/api/po-view/cancel-requests", json={"line_ids": [mine, other], "remark": "x"})
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json()["detail"]["lines"], [{"LineId": other, "reason": "not found"}])
+        self.assertEqual(self._status("PO-E1-A"), [None])  # nothing marked
+        r = self.client.post("/api/po-view/cancel-requests", json={"line_ids": [mine], "remark": "x"})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertTrue(r.json()["request_id"].startswith("HC-CXL-"))
+        self.assertEqual(self._status("PO-E1-A"), ["PENDING"])
+
+    def test_request_detail_and_resend_are_admin_only(self):
+        self.as_user(self.user)
+        self.assertEqual(self.client.get("/api/po-view/cancel-requests/HC-CXL-X").status_code, 403)
+        self.assertEqual(self.client.post("/api/po-view/cancel-requests/HC-CXL-X/resend").status_code, 403)
 
     def test_manager_can_cancel_assigned_supplier_line(self):
         self.as_user(self.manager)

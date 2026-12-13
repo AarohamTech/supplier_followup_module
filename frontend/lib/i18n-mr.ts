@@ -265,6 +265,23 @@ export const MR: Record<string, string> = {
   "e.g. Material no longer required / duplicate order": "उदा. माल आता नको / दुहेरी ऑर्डर",
   "Requesting…": "विनंती पाठवत आहे…",
   "Yes, request cancellation": "होय, रद्द करण्याची विनंती करा",
+  "Request cancellation": "रद्द करण्याची विनंती करा",
+  "Cancellation requested": "रद्द करण्याची विनंती पाठवली",
+  "Cancel rejected": "रद्द करणे नाकारले",
+  "ERP rejected": "ERP ने नाकारले",
+  "{n} line(s) selected across {p} PO(s)": "{p} PO मधील {n} ओळी निवडल्या",
+  "Select all cancellable lines on this page": "या पानावरील रद्द करता येणाऱ्या सर्व ओळी निवडा",
+  "Send cancel request ({n})": "रद्द करण्याची विनंती पाठवा ({n})",
+  "Enter the reason for cancellation.": "रद्द करण्याचे कारण लिहा.",
+  "These lines are sent to the ERP in one request and stay Pending cancellation until the ERP approves or rejects them.":
+    "या ओळी एकाच विनंतीत ERP ला पाठवल्या जातील आणि ERP मंजूर किंवा नाकारेपर्यंत रद्द करणे प्रलंबित राहील.",
+  "{n} line(s) marked Pending cancellation.": "{n} ओळी रद्द करणे प्रलंबित म्हणून चिन्हांकित.",
+  "Sent to the ERP": "ERP ला पाठवले",
+  "Not delivered to the ERP": "ERP ला पोहोचले नाही",
+  "The lines are cancelled only when the ERP approves.": "ERP मंजूर केल्यावरच ओळी रद्द होतील.",
+  "The lines stay pending; an admin can resend it from Cancel Requests.":
+    "ओळी प्रलंबित राहतील; ॲडमिन Cancel Requests मधून पुन्हा पाठवू शकतो.",
+  Request: "विनंती",
 
   // Shipments
   "Shipments raised against your purchase orders — live tracking and timeline.":

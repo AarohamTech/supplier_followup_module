@@ -1626,7 +1626,9 @@ export interface OrderLine extends EmployeePoMaterial {
   supplier_date?: string | null;
   stock?: number | null;
   owner_emp_code?: string | null;
-  cancellation_status?: string | null;
+  cancellation_status?: string | null; // PENDING | CANCELLED | REJECTED
+  cancel_request_id?: string | null;
+  cancel_decision_remark?: string | null; // ERP's reason when REJECTED
   escalation_level?: string | null;
   po_remark?: string | null; // CRM feed remark — shown as "Customer Remark"
   last_supplier_reply?: string | null;
@@ -1648,7 +1650,26 @@ export interface PoCancelRequestRow {
   cancel_requested_by?: string | null;
   cancel_requested_at?: string | null;
   cancel_remark?: string | null;
+  cancel_request_id?: string | null;
+  cancel_decided_by?: string | null;
+  cancel_decided_at?: string | null;
+  cancel_decision_remark?: string | null;
   closed?: boolean;
+}
+
+// Result of raising a PO cancel request (one ERP request, any number of lines).
+export interface CancelRequestResult {
+  request_id: string;
+  cancellation_status: string;
+  records_updated: number;
+  pos: number;
+  lines: { LineId: number; PoNo: string; SupplierName?: string | null; MaterialName: string }[];
+  external: {
+    raised: boolean;
+    reason?: string;
+    status_code?: number;
+    erp_request_no?: string;
+  };
 }
 
 // One communication message on a PO (for the PO detail view).

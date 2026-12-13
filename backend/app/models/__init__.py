@@ -16,6 +16,7 @@ from .mail_template import MailTemplate
 from .message_attachment import MessageAttachment
 from .notification import Notification
 from .po_acknowledgement import PoAcknowledgement
+from .po_cancel_request import PoCancelRequest
 from .procurement import ProcurementRecord
 from .status_change_log import StatusChangeLog
 from .supplier import SupplierMaster
@@ -48,6 +49,7 @@ __all__ = [
     "MessageAttachment",
     "Notification",
     "PoAcknowledgement",
+    "PoCancelRequest",
     "ProcurementRecord",
     "StatusChangeLog",
     "SupplierAssignment",

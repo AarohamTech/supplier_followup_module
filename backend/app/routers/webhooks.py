@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import hmac
 import logging
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
@@ -94,33 +95,59 @@ def test_mail_send() -> dict[str, Any]:
     return mail_send_worker.test_smtp_connection()
 
 
+class PoCancelDecisionLine(BaseModel):
+    LineId: int
+    Status: str  # APPROVED | REJECTED
+    Remark: str | None = None
+
+
 class PoCancelConfirmIn(BaseModel):
-    po_no: str
-    supplier_name: str | None = None
-    # CANCELLED = ERP confirmed the cancellation; REJECTED = ERP declined, the PO
-    # goes back to normal (pending flag cleared).
-    status: str = "CANCELLED"
-    message: str | None = None
+    """ERP decision on a cancel request we sent (docs/PO_CANCEL_ERP_API_v2.md)."""
+    RequestId: str = Field(min_length=1, max_length=40)
+    ErpRequestNo: str | None = None
+    ActionBy: str | None = None
+    ActionAt: datetime | None = None
+    Lines: list[PoCancelDecisionLine] = Field(min_length=1)
+
+
+def _apply_decision(db: Session, payload: PoCancelConfirmIn) -> dict[str, Any]:
+    return po_cancel_service.apply_erp_decision(
+        db,
+        request_id=payload.RequestId,
+        lines=[ln.model_dump() for ln in payload.Lines],
+        erp_request_no=payload.ErpRequestNo,
+        action_by=payload.ActionBy,
+        action_at=payload.ActionAt,
+    )
 
 
 @router.post("/po-cancel-confirm")
 def po_cancel_confirm(payload: PoCancelConfirmIn, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """ERP callback for a PO cancellation request we raised.
+    """ERP approval / rejection of a PO cancel request, per line.
 
-    Flips the PO's lines from PENDING to CANCELLED (or clears the pending flag on
-    REJECTED). See docs/PO_CANCEL_ERP_API.md for the contract given to the ERP team.
+    APPROVED -> the line is Cancelled; REJECTED -> the line shows the ERP's
+    reason and returns to normal. The request is looked up by RequestId in the
+    default company first, then in every other active company's schema.
     """
-    decision = (payload.status or "").strip().upper()
-    if decision == "CANCELLED":
-        updated = po_cancel_service.confirm_cancellation(
-            db, supplier_po_no=payload.po_no, supplier_name=payload.supplier_name
-        )
-    elif decision == "REJECTED":
-        updated = po_cancel_service.reject_cancellation(
-            db, supplier_po_no=payload.po_no, supplier_name=payload.supplier_name
-        )
-    else:
-        raise HTTPException(422, "status must be CANCELLED or REJECTED")
-    if updated == 0:
-        raise HTTPException(404, "No pending cancellation found for that PO")
-    return {"ok": True, "po_no": payload.po_no, "status": decision, "records_updated": updated}
+    try:
+        try:
+            return _apply_decision(db, payload)
+        except LookupError:
+            pass
+        from ..core.tenant import use_company
+        from ..database import SessionLocal
+        from ..services import company_service
+
+        schemas = [
+            c.schema_name for c in company_service.list_active(db)
+            if c.schema_name and c.schema_name != "public"
+        ]
+        for schema in schemas:
+            with use_company(schema), SessionLocal() as cdb:
+                try:
+                    return _apply_decision(cdb, payload)
+                except LookupError:
+                    continue
+    except po_cancel_service.CancelRequestError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+    raise HTTPException(404, f"Unknown RequestId {payload.RequestId}")

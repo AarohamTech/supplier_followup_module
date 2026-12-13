@@ -13,7 +13,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -217,20 +217,62 @@ def request_po_cancel(
     user: User = Depends(get_current_employee),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Raise a cancellation for one of the employee's own POs. Sets the PO to
-    'Pending cancellation' and calls the external cancel API (a no-op stub until the
-    CRM cancel format is wired). Scoped to the caller's owned POs."""
-    result = po_cancel_service.request_cancellation(
-        db,
-        supplier_po_no=supplier_po_no,
-        supplier_name=supplier_name,
-        owner_emp_code=user.emp_code,
-        requested_by=user.emp_code or user.email,
-        remark=payload.remark if payload else None,
-    )
+    """Cancel every open line of one of the employee's own POs: one request to
+    the ERP; the lines stay 'Pending cancellation' until the ERP decides."""
+    try:
+        result = po_cancel_service.request_cancellation(
+            db,
+            supplier_po_no=supplier_po_no,
+            supplier_name=supplier_name,
+            owner_emp_code=user.emp_code,
+            remark=payload.remark if payload else None,
+            **_who(user),
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise HTTPException(exc.status, exc.detail()) from exc
     if result is None:
         raise HTTPException(404, "PO not found among your assigned POs")
     return result
+
+
+def _who(user: User) -> dict:
+    return {
+        "requested_by": user.emp_code or user.email,
+        "requested_by_name": user.full_name or user.email,
+        "requested_by_user_id": user.id,
+    }
+
+
+class CancelRequestIn(BaseModel):
+    line_ids: list[int] = Field(min_length=1, max_length=po_cancel_service.MAX_LINES)
+    remark: str = Field(min_length=1, max_length=500)
+    line_remarks: Optional[dict[int, str]] = None
+
+
+@router.post("/cancel-requests", status_code=201)
+def create_cancel_request(
+    payload: CancelRequestIn,
+    user: User = Depends(get_current_employee),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Cancel any set of the employee's own material lines, across POs, in one
+    ERP request."""
+    if not user.emp_code:
+        raise HTTPException(404, "No POs are assigned to you")
+    who = _who(user)
+    try:
+        return po_cancel_service.create_cancel_request(
+            db,
+            line_ids=payload.line_ids,
+            created_by=who["requested_by"],
+            created_by_name=who["requested_by_name"],
+            created_by_user_id=who["requested_by_user_id"],
+            remark=payload.remark,
+            line_remarks=payload.line_remarks,
+            owner_emp_code=user.emp_code,
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise HTTPException(exc.status, exc.detail()) from exc
 
 
 # NOTE: the employee /po-pdf route was removed per client decision (2026-07-20):
@@ -238,10 +280,6 @@ def request_po_cancel(
 
 
 # ── "My Orders" — the admin Orders page, hard-scoped to the employee ──────────
-class PoCancelIn(BaseModel):
-    remark: Optional[str] = None
-
-
 @router.get("/orders")
 def list_orders(
     user: User = Depends(get_current_employee),
@@ -284,12 +322,13 @@ def request_order_line_cancel(
     rec = db.get(ProcurementRecord, record_id)
     if rec is None or rec.owner_emp_code != user.emp_code:
         raise HTTPException(404, "PO line not found among your assigned POs")
-    result = po_cancel_service.request_line_cancellation(
-        db,
-        record_id=record_id,
-        requested_by=user.emp_code or user.email,
-        remark=payload.remark if payload else None,
-    )
+    try:
+        result = po_cancel_service.request_line_cancellation(
+            db, record_id=record_id, remark=payload.remark if payload else None,
+            owner_emp_code=user.emp_code, **_who(user),
+        )
+    except po_cancel_service.CancelRequestError as exc:
+        raise HTTPException(exc.status, exc.detail()) from exc
     if result is None:
         raise HTTPException(404, "PO line not found")
     return result

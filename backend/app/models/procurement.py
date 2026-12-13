@@ -103,13 +103,20 @@ class ProcurementRecord(Base):
     pending_qty: Mapped[float | None] = mapped_column(Numeric(18, 3))
     receipt_status: Mapped[str | None] = mapped_column(String(16), index=True)
 
-    # PO cancellation request lifecycle. NULL = not requested; "PENDING" = a cancel
-    # was raised and is awaiting external (CRM) confirmation; "CANCELLED" = confirmed.
+    # PO cancellation request lifecycle. NULL = not requested; "PENDING" = sent to
+    # the ERP, awaiting its decision; "CANCELLED" = ERP approved; "REJECTED" = ERP
+    # declined (the line stays open and can be requested again).
     cancellation_status: Mapped[str | None] = mapped_column(String(32), index=True)
     cancel_requested_by: Mapped[str | None] = mapped_column(String(64))
     cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime)
     # Requester's reason, forwarded to the ERP cancel API.
     cancel_remark: Mapped[str | None] = mapped_column(String(500))
+    # The PoCancelRequest.request_id this line was last sent in.
+    cancel_request_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    # The ERP's decision (po-cancel-confirm webhook).
+    cancel_decided_by: Mapped[str | None] = mapped_column(String(128))
+    cancel_decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cancel_decision_remark: Mapped[str | None] = mapped_column(String(500))
 
     # Release gate: an employee releases a PO to the supplier (po_release_service).
     # NULL = line from before the gate (visible as before); PENDING = waiting for

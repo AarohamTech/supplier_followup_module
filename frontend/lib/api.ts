@@ -36,6 +36,7 @@ import type {
   WorkloadCustomerDetail,
   WorkloadSignalQty,
   PoCancelRequestRow,
+  CancelRequestResult,
   CommunicationDashboard,
   PortalTaskDashboard,
   CommHubDashboard,
@@ -135,6 +136,24 @@ function mailLogQuery(params: MailLogParams): string {
   return q.toString();
 }
 
+/** FastAPI `detail` as readable text: a string, a validation-error list, or
+ * `{message, lines: [{MaterialName, PoNo, reason}]}` (PO cancel requests). */
+function errorDetailText(detail: unknown): string {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((d) => (d && typeof d === "object" && "msg" in d ? String(d.msg) : String(d))).join("; ");
+  }
+  if (typeof detail === "object") {
+    const d = detail as { message?: string; lines?: { PoNo?: string; MaterialName?: string; LineId?: number; reason?: string }[] };
+    const lines = (d.lines || [])
+      .map((l) => `${l.PoNo ? `PO ${l.PoNo} ` : ""}${l.MaterialName || `line ${l.LineId}`}: ${l.reason}`)
+      .join("; ");
+    return [d.message, lines].filter(Boolean).join(" — ");
+  }
+  return String(detail);
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
   const token = getToken();
@@ -162,7 +181,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     let detail = "";
-    try { detail = (await res.json()).detail || ""; } catch { /* ignore */ }
+    try { detail = errorDetailText((await res.json()).detail); } catch { /* ignore */ }
     throw new Error(`${res.status} ${res.statusText} ${detail}`.trim());
   }
   if (res.status === 204) return undefined as unknown as T;
@@ -303,6 +322,18 @@ export const api = {
     http<{ procurement_record_id: number; cancellation_status: string }>(
       `/api/po-view/lines/${recordId}/request-cancel`,
       { method: "POST", body: JSON.stringify({ remark: remark || null }) },
+    ),
+
+  /** One ERP cancel request for any set of material lines, across POs. */
+  poViewCreateCancelRequest: (lineIds: number[], remark: string) =>
+    http<CancelRequestResult>(`/api/po-view/cancel-requests`, {
+      method: "POST",
+      body: JSON.stringify({ line_ids: lineIds, remark }),
+    }),
+  poViewResendCancelRequest: (requestId: string) =>
+    http<{ request_id: string; external: CancelRequestResult["external"] }>(
+      `/api/po-view/cancel-requests/${encodeURIComponent(requestId)}/resend`,
+      { method: "POST" },
     ),
 
   poViewRequestCancel: (supplierPoNo: string, supplierName?: string, remark?: string) =>
@@ -1331,6 +1362,11 @@ export const api = {
       `/api/eportal/orders${qs ? `?${qs}` : ""}`,
     );
   },
+  eportalCreateCancelRequest: (lineIds: number[], remark: string) =>
+    http<CancelRequestResult>(`/api/eportal/cancel-requests`, {
+      method: "POST",
+      body: JSON.stringify({ line_ids: lineIds, remark }),
+    }),
   eportalOrderLineCancel: (recordId: number, remark?: string) =>
     http<{ ok?: boolean }>(`/api/eportal/orders/${recordId}/request-cancel`, {
       method: "POST",
