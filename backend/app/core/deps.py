@@ -128,6 +128,17 @@ require_manager = require_role(Role.MANAGER)   # manager + admin
 require_writer = require_role(Role.USER)       # user + manager + admin (excludes viewer)
 
 
+def require_staff_writer(user: User = Depends(get_current_staff)) -> User:
+    """Internal (staff) account with role `user` or higher: user, manager, admin.
+    Portal accounts (supplier / employee) and viewers are refused."""
+    if not roles_mod.role_at_least(user.role, Role.USER):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Requires 'user' role or higher",
+        )
+    return user
+
+
 def require_writer_for_writes(
     request: Request, user: User = Depends(get_current_user)
 ) -> User:

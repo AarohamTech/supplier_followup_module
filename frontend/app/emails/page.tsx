@@ -10,7 +10,8 @@ import EmailMasterView, { type EmailMasterAdapter } from "@/components/emails/Em
 export default function Page() {
   const reloadStore = useStore((s) => s.loadSuppliers);
   const { hasRole } = useAuth();
-  const isAdmin = hasRole("admin");
+  // Email Master: user, manager and admin all have full access (same as admin).
+  const canManage = hasRole("user");
 
   const adapter = useMemo<EmailMasterAdapter>(
     () => ({
@@ -26,14 +27,14 @@ export default function Page() {
   return (
     <EmailMasterView
       adapter={adapter}
-      // Any writer (admin/manager/user) can ADD a mapping; changing or deleting
-      // one, supplier logins and the change log are admin-only (backend enforces).
+      // user / manager / admin: add, edit, delete, supplier logins and change
+      // log (backend enforces the same). Viewers stay read-only.
       permissions={{
-        canAdd: hasRole("user"),
-        canEdit: isAdmin,
-        canDelete: isAdmin,
-        canManageLogins: isAdmin,
-        canViewAudit: isAdmin,
+        canAdd: canManage,
+        canEdit: canManage,
+        canDelete: canManage,
+        canManageLogins: canManage,
+        canViewAudit: canManage,
       }}
       // Other staff pages read mappings from the shared store; keep it in sync.
       onChanged={reloadStore}

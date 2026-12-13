@@ -71,7 +71,7 @@ export const MR_MANAGE: Record<string, string> = {
   "No mappings yet.": "अजून मॅपिंग नाही.",
   "No mappings match your search.": "तुमच्या शोधाशी जुळणारे मॅपिंग नाही.",
   "Supplier logins": "सप्लायर लॉगिन",
-  "Delete (admin only)": "काढा (फक्त अ‍ॅडमिन)",
+  "Delete": "काढा",
   "Edit Email Mapping": "ईमेल मॅपिंग बदला",
   "Add Email Mapping": "ईमेल मॅपिंग जोडा",
   "Supplier Dropdown *": "सप्लायर निवडा *",

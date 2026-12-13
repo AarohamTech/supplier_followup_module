@@ -378,7 +378,7 @@ export default function EmailMasterView({
                         </button>
                       )}
                       {canDelete && adapter.remove && (
-                        <button title={t("Delete (admin only)")} onClick={() => remove(mapping.id)} className="p-1 rounded hover:bg-red-50 text-signal-red">
+                        <button title={t("Delete")} onClick={() => remove(mapping.id)} className="p-1 rounded hover:bg-red-50 text-signal-red">
                           <Trash2 size={14} />
                         </button>
                       )}
