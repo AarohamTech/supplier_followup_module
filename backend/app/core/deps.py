@@ -13,6 +13,8 @@ Usage:
 """
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -61,6 +63,21 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def get_token_claims(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> dict[str, Any]:
+    """The caller's decoded JWT claims, or {} when missing or invalid.
+
+    Never raises: pair it with `get_current_user`, which does the 401.
+    """
+    if creds is None or not creds.credentials:
+        return {}
+    try:
+        return decode_token(creds.credentials)
+    except TokenError:
+        return {}
 
 
 def get_current_staff(user: User = Depends(get_current_user)) -> User:

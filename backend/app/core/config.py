@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str = Field(...)
     JWT_ALGORITHM: str = Field(...)
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(...)
+    # Lifetime of the token issued by /api/auth/mobile/login (Android app).
+    MOBILE_TOKEN_EXPIRE_DAYS: int = Field(default=7)
 
     # Default admin bootstrapped on first startup (idempotent).
     SEED_ADMIN_EMAIL: str = Field(default="admin@example.com")

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
-from ..core.deps import get_current_user
+from ..core.deps import get_current_user, get_token_claims
 from ..core.security import create_access_token, verify_password
 from ..database import get_db
 from ..models.supplier import SupplierMaster
@@ -28,8 +28,22 @@ def user_out(db: Session, user: User) -> UserOut:
     return out
 
 
-@router.post("/login", response_model=Token)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Token:
+#: `client` claim on tokens issued to the Android app.
+MOBILE_CLIENT = "mobile"
+
+
+def _mobile_expire_minutes() -> int:
+    return settings.MOBILE_TOKEN_EXPIRE_DAYS * 24 * 60
+
+
+def _issue_login(
+    payload: LoginRequest,
+    db: Session,
+    *,
+    expires_minutes: int,
+    extra: dict | None = None,
+) -> Token:
+    """Check credentials and issue a token. Shared by web and mobile login."""
     if payload.username:
         user = user_service.authenticate_by_username(db, payload.username, payload.password)
     else:
@@ -40,13 +54,33 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Token:
             detail="Invalid credentials",
         )
     active = company_service.resolve_login_company(db, user, payload.company)
-    extra = {"company": active.code} if active is not None else None
-    token = create_access_token(subject=user.id, role=user.role, email=user.email, extra=extra)
+    claims = dict(extra or {})
+    if active is not None:
+        claims["company"] = active.code
+    token = create_access_token(
+        subject=user.id, role=user.role, email=user.email,
+        expires_minutes=expires_minutes, extra=claims or None,
+    )
     return Token(
         access_token=token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        expires_in=expires_minutes * 60,
         user=user_out(db, user),
         company=CompanyBrief.model_validate(active) if active is not None else None,
+    )
+
+
+@router.post("/login", response_model=Token)
+def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Token:
+    return _issue_login(payload, db, expires_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+
+
+@router.post("/mobile/login", response_model=Token)
+def mobile_login(payload: LoginRequest, db: Session = Depends(get_db)) -> Token:
+    """Android app login: same credentials as /login, a 7-day bearer token."""
+    return _issue_login(
+        payload, db,
+        expires_minutes=_mobile_expire_minutes(),
+        extra={"client": MOBILE_CLIENT},
     )
 
 
@@ -85,6 +119,7 @@ class SwitchCompanyRequest(BaseModel):
 def switch_company(
     payload: SwitchCompanyRequest,
     user: User = Depends(get_current_user),
+    claims: dict = Depends(get_token_claims),
     db: Session = Depends(get_db),
 ) -> Token:
     # Supplier portal accounts are external and scoped to one company's supplier
@@ -97,11 +132,19 @@ def switch_company(
     if target is None or not target.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Unknown or inactive company")
+    # A mobile token stays a mobile token, or switching company in the Android
+    # app would cut its 7-day session to the 8-hour web lifetime.
+    extra: dict = {"company": target.code}
+    if claims.get("client") == MOBILE_CLIENT:
+        extra["client"] = MOBILE_CLIENT
+        minutes = _mobile_expire_minutes()
+    else:
+        minutes = settings.ACCESS_TOKEN_EXPIRE_MINUTES
     token = create_access_token(subject=user.id, role=user.role, email=user.email,
-                                extra={"company": target.code})
+                                expires_minutes=minutes, extra=extra)
     return Token(
         access_token=token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        expires_in=minutes * 60,
         user=user_out(db, user),
         company=CompanyBrief.model_validate(target),
     )
