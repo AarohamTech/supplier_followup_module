@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /**
- * Wide table wrapper with a horizontal scrollbar at the TOP as well as inside
- * the box: users can scroll sideways without first going to the bottom of a
- * long list. The body scrolls both ways inside the box (max 70% of the
- * screen height); put `sticky top-0` on the <thead> to keep the header visible.
+ * Wide table wrapper whose only horizontal scrollbar is at the TOP, so users
+ * can scroll sideways without first going to the bottom of a long list. The
+ * table itself shows no scrollbars (rows follow the normal page scroll;
+ * trackpad / shift+wheel / touch still scroll it sideways).
  */
 export default function DualScroll({ children, className = "" }: { children: ReactNode; className?: string }) {
   const top = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export default function DualScroll({ children, className = "" }: { children: Rea
       >
         <div style={{ width, height: 1 }} />
       </div>
-      <div ref={body} onScroll={() => sync(body.current, top.current)} className="max-h-[70vh] overflow-auto overscroll-contain">
+      <div ref={body} onScroll={() => sync(body.current, top.current)} className="no-scrollbar overflow-x-auto overflow-y-hidden">
         {children}
       </div>
     </div>
