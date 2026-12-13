@@ -330,6 +330,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ line_ids: lineIds, remark }),
     }),
+  poViewResendUnsentCancelRequests: () =>
+    http<{ requests: number; sent: number; failed: number;
+           results: { request_id: string; raised: boolean; reason?: string | null; erp_request_no?: string | null }[] }>(
+      `/api/po-view/cancel-requests/resend-unsent`,
+      { method: "POST" },
+    ),
   poViewResendCancelRequest: (requestId: string) =>
     http<{ request_id: string; external: CancelRequestResult["external"] }>(
       `/api/po-view/cancel-requests/${encodeURIComponent(requestId)}/resend`,

@@ -193,6 +193,94 @@ def resend_cancel_request(db: Session, request_id: str) -> dict[str, Any]:
     return {"request_id": req.request_id, "external": send_cancel_request(db, req, rows)}
 
 
+def resend_unsent_requests(db: Session) -> dict[str, Any]:
+    """Send every open request the ERP has not acknowledged yet (never sent, or
+    the last attempt failed). For use once the ERP endpoint is live."""
+    reqs = db.scalars(
+        select(PoCancelRequest)
+        .where(PoCancelRequest.status == "OPEN")
+        .where((PoCancelRequest.send_status.is_(None)) | (PoCancelRequest.send_status != "SENT"))
+        .order_by(PoCancelRequest.id)
+    ).all()
+    results = []
+    for req in reqs:
+        try:
+            out = resend_cancel_request(db, req.request_id)
+        except CancelRequestError as exc:
+            results.append({"request_id": req.request_id, "raised": False, "reason": exc.message})
+            continue
+        ext = out["external"]
+        results.append({"request_id": req.request_id, "raised": bool(ext.get("raised")),
+                        "reason": ext.get("reason"), "erp_request_no": ext.get("erp_request_no")})
+    return {
+        "requests": len(results),
+        "sent": sum(1 for r in results if r["raised"]),
+        "failed": sum(1 for r in results if not r["raised"]),
+        "results": results,
+    }
+
+
+def adopt_legacy_pending(db: Session) -> int:
+    """Give a RequestId to lines left PENDING by the old single-PO flow (no
+    ``cancel_request_id``), so they can be resent and decided by the ERP.
+
+    Lines raised together (same requester, same moment, same PO) become one
+    request. Nothing is sent: an admin resends them. Idempotent; returns the
+    number of requests created."""
+    rows = db.scalars(
+        select(ProcurementRecord)
+        .where(func.upper(ProcurementRecord.cancellation_status) == PENDING)
+        .where(ProcurementRecord.cancel_request_id.is_(None))
+        .order_by(ProcurementRecord.cancel_requested_at, ProcurementRecord.id)
+    ).all()
+    if not rows:
+        return 0
+
+    groups: dict[tuple, list[ProcurementRecord]] = {}
+    for r in rows:
+        at = r.cancel_requested_at.replace(microsecond=0) if r.cancel_requested_at else None
+        groups.setdefault((r.cancel_requested_by, at, *_po_key(r)), []).append(r)
+
+    users = _users_by_identity(db, {k[0] for k in groups if k[0]})
+    created = 0
+    for (by, at, _po, _sup), lines in groups.items():
+        lines.sort(key=lambda r: r.id)
+        req = PoCancelRequest(
+            created_by_user_id=users.get((by or "").lower()),
+            created_by=_clip(by, 64),
+            remark=next((r.cancel_remark for r in lines if r.cancel_remark), None),
+            line_ids=[r.id for r in lines],
+            status="OPEN",
+            created_at=at or _utcnow(),
+        )
+        db.add(req)
+        db.flush()
+        req.request_id = f"{REQUEST_PREFIX}-{(at or _utcnow()):%Y%m%d}-{req.id:05d}"
+        for r in lines:
+            r.cancel_request_id = req.request_id
+        created += 1
+    db.commit()
+    log.info("PO cancel: adopted %d legacy pending line(s) into %d request(s)", len(rows), created)
+    return created
+
+
+def _users_by_identity(db: Session, identities: set[str]) -> dict[str, int]:
+    """Map requester ids (emp code or email, as stored) to user ids."""
+    if not identities:
+        return {}
+    from ..models.user import User
+
+    lowered = {i.lower() for i in identities}
+    out: dict[str, int] = {}
+    for u in db.scalars(select(User).where(
+        func.lower(User.email).in_(lowered) | func.lower(User.emp_code).in_(lowered)
+    )).all():
+        for key in (u.email, u.emp_code):
+            if key and key.lower() in lowered:
+                out.setdefault(key.lower(), u.id)
+    return out
+
+
 def send_cancel_request(
     db: Session, req: PoCancelRequest, rows: list[ProcurementRecord]
 ) -> dict[str, Any]:
