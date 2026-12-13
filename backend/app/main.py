@@ -121,6 +121,22 @@ async def lifespan(app: FastAPI):
                     po_release_service.ensure_gate_ready(_gdb)
         except Exception:  # noqa: BLE001
             log.exception("PO release gate init failed (continuing)")
+        # PO cancel: lines left PENDING by the old single-PO flow get a RequestId
+        # so they can be resent and decided by the ERP (idempotent).
+        try:
+            from .core.tenant import use_company
+            from .services import po_cancel_service
+
+            with SessionLocal() as _gdb:
+                schemas = ["public"] + [
+                    c.schema_name for c in company_service.list_active(_gdb)
+                    if c.schema_name and c.schema_name != "public"
+                ]
+            for _schema in schemas:
+                with use_company(_schema), SessionLocal() as _gdb:
+                    po_cancel_service.adopt_legacy_pending(_gdb)
+        except Exception:  # noqa: BLE001
+            log.exception("PO cancel legacy adoption failed (continuing)")
     else:
         log.info("RUN_STARTUP_INIT=false — skipping schema/seed bootstrap")
     # Load the company registry cache UNCONDITIONALLY so the tenant middleware can

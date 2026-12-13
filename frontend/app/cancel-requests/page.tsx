@@ -44,6 +44,26 @@ export default function CancelRequestsPage() {
 
   useEffect(load, [load]);
 
+  async function resendAll() {
+    setResending("ALL");
+    setNotice(null);
+    setError(null);
+    try {
+      const r = await api.poViewResendUnsentCancelRequests();
+      const firstError = r.results.find((x) => !x.raised)?.reason;
+      setNotice(
+        r.requests === 0
+          ? "Nothing to send: every open request has already been received by the ERP."
+          : `${r.sent} of ${r.requests} request(s) sent to the ERP.` +
+              (r.failed ? ` ${r.failed} not delivered${firstError ? ` (${firstError})` : ""}.` : ""),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setResending(null);
+    }
+  }
+
   async function resend(requestId: string) {
     setResending(requestId);
     setNotice(null);
@@ -90,10 +110,22 @@ export default function CancelRequestsPage() {
         icon={Ban}
         tone="red"
         actions={
+          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={resendAll}
+            disabled={resending !== null}
+            className="btn-outline text-xs inline-flex items-center gap-1 disabled:opacity-50"
+            title="Send every pending request the ERP has not received yet"
+          >
+            {resending === "ALL" ? <Loader2 size={13} className="animate-spin" /> : null}
+            Resend all unsent to ERP
+          </button>
           <ExportButton
             url={api.poViewCancelRequestsExportUrl()}
             filename={`po-cancel-requests-${new Date().toISOString().slice(0, 10)}.xlsx`}
           />
+          </div>
         }
       />
 

@@ -248,6 +248,12 @@ def request_cancel(
     return result
 
 
+@router.post("/cancel-requests/resend-unsent", dependencies=[Depends(require_admin)])
+def resend_unsent_cancel_requests(db: Session = Depends(get_db)) -> dict:
+    """Send every open request the ERP has not acknowledged yet, in this company."""
+    return po_cancel_service.resend_unsent_requests(db)
+
+
 @router.get("/cancel-requests/{request_id}", dependencies=[Depends(require_admin)])
 def cancel_request_detail(request_id: str, db: Session = Depends(get_db)) -> dict:
     """One request: what was sent, the ERP acknowledgement and each line's decision."""

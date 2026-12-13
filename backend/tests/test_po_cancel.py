@@ -214,6 +214,60 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 404)
 
 
+class LegacyPendingTests(unittest.TestCase):
+    def _legacy(self, db, crm, po, at, by="E1", remark="old reason"):
+        r = _po(db, crm=crm, po=po)
+        r.cancellation_status = "PENDING"
+        r.cancel_requested_by = by
+        r.cancel_requested_at = at
+        r.cancel_remark = remark
+        db.commit()
+        return r
+
+    def test_old_pending_lines_get_request_ids_grouped_per_po(self):
+        with _temp_db() as db:
+            u = User(email="e1@x.com", hashed_password="x", role="employee", emp_code="E1")
+            db.add(u)
+            db.commit()
+            t1 = datetime(2026, 8, 7, 11, 34, 40, 62284)
+            a1 = self._legacy(db, "A1", "PO1", t1)
+            a2 = self._legacy(db, "A2", "PO1", t1.replace(microsecond=99))  # same whole-PO cancel
+            b1 = self._legacy(db, "B1", "PO2", datetime(2026, 9, 1, 10, 0))
+            self.assertEqual(pcs.adopt_legacy_pending(db), 2)
+            self.assertEqual(pcs.adopt_legacy_pending(db), 0)  # idempotent
+            ra, ra2, rb = (db.get(ProcurementRecord, x.id) for x in (a1, a2, b1))
+            self.assertEqual(ra.cancel_request_id, ra2.cancel_request_id)
+            self.assertNotEqual(ra.cancel_request_id, rb.cancel_request_id)
+            self.assertTrue(ra.cancel_request_id.startswith("HC-CXL-20260807-"))
+            req = pcs.get_request(db, ra.cancel_request_id)
+            self.assertEqual(req.line_ids, [a1.id, a2.id])
+            self.assertEqual(req.remark, "old reason")
+            self.assertEqual(req.created_by_user_id, u.id)
+            self.assertIsNone(req.send_status)  # nothing sent automatically
+            self.assertEqual(ra.cancellation_status, "PENDING")
+
+    def test_adopted_lines_can_be_decided_by_the_erp(self):
+        with _temp_db() as db:
+            a = self._legacy(db, "A1", "PO1", datetime(2026, 8, 7, 11, 0))
+            pcs.adopt_legacy_pending(db)
+            rid = db.get(ProcurementRecord, a.id).cancel_request_id
+            out = pcs.apply_erp_decision(db, request_id=rid, lines=[{"LineId": a.id, "Status": "APPROVED"}])
+            self.assertEqual(out["applied"], 1)
+            self.assertEqual(db.get(ProcurementRecord, a.id).cancellation_status, "CANCELLED")
+
+    def test_resend_unsent_sends_only_open_unacknowledged_requests(self):
+        with _temp_db() as db:
+            a = self._legacy(db, "A1", "PO1", datetime(2026, 8, 7, 11, 0))
+            b = self._legacy(db, "B1", "PO2", datetime(2026, 8, 8, 11, 0))
+            pcs.adopt_legacy_pending(db)
+            out = pcs.resend_unsent_requests(db)  # ERP not configured in tests
+            self.assertEqual((out["requests"], out["sent"], out["failed"]), (2, 0, 2))
+            rid_b = db.get(ProcurementRecord, b.id).cancel_request_id
+            pcs.apply_erp_decision(db, request_id=rid_b, lines=[{"LineId": b.id, "Status": "REJECTED", "Remark": "no"}])
+            self.assertEqual(pcs.resend_unsent_requests(db)["requests"], 1)  # b's request is closed
+            self.assertIsNotNone(a.id)
+
+
 class EmployeeEndpointTests(unittest.TestCase):
     def test_po_cancel_sets_pending_and_list_reflects_it(self):
         with _temp_db() as db:
