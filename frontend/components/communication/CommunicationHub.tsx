@@ -687,7 +687,30 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   // ── Select a non-PO "Other Mails" thread ──
   const handleSelectOther = useCallback(
     async (om: OtherMailThread) => {
-      if (om.thread_key === selectedOtherKey) return;
+      if (om.thread_key === selectedOtherKey) {
+        // Already open: a click still marks it read (it may have been marked
+        // unread, or a reply arrived while it was open). Nothing reloads.
+        const unreadHere = om.unread_inbound || 0;
+        const unreadMsgs = thread?.messages?.some((m) => m.unread) ?? false;
+        if (unreadHere <= 0 && !unreadMsgs) return;
+        try {
+          await hub.markThreadRead({
+            supplier_id: om.supplier_id ?? selectedSupplierId,
+            supplier_name: om.supplier_name ?? selectedSupplierName,
+            non_po_subject: om.thread_key,
+          });
+          setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
+          if (unreadHere > 0) {
+            setOtherMails((list) =>
+              list.map((x) => (x.thread_key === om.thread_key ? { ...x, unread_inbound: 0 } : x)),
+            );
+            dropSupplierUnread(unreadHere);
+          }
+        } catch {
+          /* non-fatal */
+        }
+        return;
+      }
       keepRow(`o:${om.thread_key}`);
       setSelectedProcurementId(null);
       setSelectedOtherKey(om.thread_key);
@@ -723,7 +746,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         /* non-fatal */
       }
     },
-    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, dropSupplierUnread, keepRow],
+    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, dropSupplierUnread, keepRow, thread],
   );
 
   // ── Select supplier ──
@@ -762,7 +785,30 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   // ── Select PO ──
   const handleSelectPo = useCallback(
     async (procurementRecordId: number, supplierName?: string, supplierPoNo?: string, supplierPoNos?: string[]) => {
-      if (procurementRecordId === selectedProcurementId) return;
+      if (procurementRecordId === selectedProcurementId) {
+        // Already open: a click still marks it read (it may have been marked
+        // unread, or a reply arrived while it was open). Nothing reloads.
+        const unreadHere =
+          poList.find((p) => p.procurement_record_id === procurementRecordId)?.unread_inbound ?? 0;
+        const unreadMsgs = thread?.messages?.some((m) => m.unread) ?? false;
+        if (!supplierPoNo || (unreadHere <= 0 && !unreadMsgs)) return;
+        try {
+          await hub.markThreadRead({
+            supplier_po_no: supplierPoNo,
+            procurement_record_id: procurementRecordId,
+          });
+          setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
+          if (unreadHere > 0) {
+            setPoList((list) =>
+              list.map((p) => (p.procurement_record_id === procurementRecordId ? { ...p, unread_inbound: 0 } : p)),
+            );
+            dropSupplierUnread(unreadHere);
+          }
+        } catch {
+          /* non-fatal */
+        }
+        return;
+      }
       keepRow(`p:${procurementRecordId}`);
       setSelectedProcurementId(procurementRecordId);
       setSelectedOtherKey(null);
@@ -814,6 +860,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       poList,
       dropSupplierUnread,
       keepRow,
+      thread,
     ],
   );
 
