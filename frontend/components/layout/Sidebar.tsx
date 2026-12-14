@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -169,45 +169,48 @@ export function currentNav(path: string): { group: string; label: string } | nul
   return best ? { group: best.group, label: best.label } : null;
 }
 
-const COLLAPSE_KEY = "hc_sidebar_collapsed";
-
 export default function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
   const { company } = useAuth();
-  // Desktop rail: ☰ shrinks it to icons only; the choice is kept per browser.
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => {
-    try {
-      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === "1");
-    } catch {
-      /* storage blocked: start expanded */
-    }
-  }, []);
-  const toggleCollapsed = () =>
-    setCollapsed((c) => {
-      try {
-        window.localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1");
-      } catch {
-        /* non-fatal */
-      }
-      return !c;
-    });
+  // Desktop rail: a thin strip of icons that opens to full width while the
+  // mouse (or keyboard focus) is on it. It opens over the page, so nothing
+  // underneath moves. A short delay stops it opening when the mouse only
+  // passes across it.
+  const [expanded, setExpanded] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  const openSoon = () => {
+    clear();
+    timer.current = setTimeout(() => setExpanded(true), 150);
+  };
+  const close = () => {
+    clear();
+    setExpanded(false);
+  };
+  useEffect(() => clear, []);
   return (
     <>
-      <aside
-        className={cn(
-          "nav-shell hidden shrink-0 transition-[width] duration-200 ease-out md:block",
-          collapsed ? "w-16" : "w-64",
-        )}
-      >
-        <div className="sticky top-0 flex h-screen flex-col">
-          <RailBrand
-            title={company?.brand_name || "H-Connect"}
-            href="/"
-            collapsed={collapsed}
-            onToggle={toggleCollapsed}
-          />
-          <div className={cn("flex-1 overflow-y-auto py-5", collapsed ? "px-2" : "px-3")}>
-            <NavList collapsed={collapsed} />
+      <aside className="nav-shell hidden w-16 shrink-0 md:block">
+        <div
+          onMouseEnter={openSoon}
+          onMouseLeave={close}
+          onFocus={() => {
+            clear();
+            setExpanded(true);
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close();
+          }}
+          className={cn(
+            "nav-shell sticky top-0 z-40 flex h-screen flex-col overflow-hidden transition-[width,box-shadow] duration-200 ease-out",
+            expanded ? "w-64 shadow-2xl" : "w-16",
+          )}
+        >
+          <RailBrand title={company?.brand_name || "H-Connect"} href="/" compact={!expanded} />
+          <div className={cn("flex-1 overflow-y-auto overflow-x-hidden py-5", expanded ? "px-3" : "px-2")}>
+            <NavList collapsed={!expanded} onNavigate={close} />
           </div>
         </div>
       </aside>

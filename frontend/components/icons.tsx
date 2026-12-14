@@ -122,7 +122,6 @@ export const Truck = make(
 );
 
 export const Menu = make("Menu", <path d="M4 8.5h16M4 15.5h10" />);
-export const MenuLines = make("MenuLines", <path d="M4 6.5h16M4 12h16M4 17.5h16" />);
 export const X = make("X", <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />);
 export const LogOut = make(
   "LogOut",
