@@ -822,6 +822,7 @@ def _scope_counts(rows: list[CommunicationTask]) -> dict:
         "customer_tasks": c(lambda t: t.task_source == "CUSTOMER"),
         "internal_tasks": c(lambda t: t.task_source == "INTERNAL"),
         "escalation_tasks": c(lambda t: t.task_source == "ESCALATION"),
+        "call_tasks": c(lambda t: t.task_source == "CALL"),
     }
 
 

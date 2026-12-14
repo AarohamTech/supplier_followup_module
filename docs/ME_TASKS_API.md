@@ -97,7 +97,15 @@ not shown above. Useful values:
 - `status`: board column, for example `TODO`, `IN_PROGRESS`, `DONE` (admins can add columns).
 - `priority`: `LOW`, `MEDIUM`, `HIGH`.
 - `signal`: `GREEN`, `YELLOW`, `RED`, `BLACK` (BLACK = critical).
-- `task_source`: `SUPPLIER`, `CUSTOMER`, `INTERNAL`, `ESCALATION`.
+- `task_source`: `SUPPLIER`, `CUSTOMER`, `INTERNAL`, `ESCALATION`, `CALL`.
+- `CALL` tasks were found by AI in a recorded phone call (Call Recording Sync,
+  `PUT /api/bridge/calls/{external_ref}`). They also carry:
+  - `source_call`: `{call_id, external_ref, contact_name, phone_number, started_at,
+    summary, contact_mood, complaint, escalation_risk}`, the call they came from
+    (`null` on every other task);
+  - `ai_confidence` (0–1), `ai_evidence` (the Marathi words the task came from) and
+    `ai_review_suggested` (`true` when the AI was unsure: show it as
+    "AI suggestion · check before acting").
 - Dates are UTC, without a time-zone suffix.
 
 ### Errors

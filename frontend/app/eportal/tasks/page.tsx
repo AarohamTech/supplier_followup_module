@@ -21,6 +21,7 @@ const employeeAdapter: PortalTaskAdapter = {
   },
   exportMineUrl: api.eportalMyTasksExportUrl(),
   sourceMessage: (id) => api.eportalTaskSourceMessage(id),
+  callsHref: "/eportal/calls",
 };
 
 export default function EmployeeTasksPage() {

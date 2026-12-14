@@ -1,6 +1,7 @@
 from .agent_subscription import AgentSubscription
 from .app_setting import AppSetting
 from .asn import Asn, AsnEvent, AsnItem
+from .bridge_call import BridgeCall
 from .communication_message import CommunicationMessage
 from .communication_message_read import CommunicationMessageRead
 from .communication_message_flag import CommunicationMessageFlag
@@ -35,6 +36,7 @@ __all__ = [
     "Asn",
     "AsnEvent",
     "AsnItem",
+    "BridgeCall",
     "CommitmentRequest",
     "CommunicationMessage",
     "CommunicationMessageRead",

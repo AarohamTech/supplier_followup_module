@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, JSON, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database import Base
@@ -18,7 +18,8 @@ TASK_STATUSES = (
 )
 TASK_PRIORITIES = ("LOW", "MEDIUM", "HIGH")
 TASK_SIGNALS = ("GREEN", "YELLOW", "RED", "BLACK")
-TASK_SOURCES = ("SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION")
+# CALL: extracted by AI from a recorded phone call (Call Recording Sync).
+TASK_SOURCES = ("SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION", "CALL")
 
 
 class CommunicationTask(Base):
@@ -61,6 +62,15 @@ class CommunicationTask(Base):
     #: Deep link back into the owning system, so whoever picks the task up can
     #: open the material line it came from.
     external_url: Mapped[str | None] = mapped_column(String(512))
+
+    # Tasks the AI found in a recorded phone call (task_source "CALL"): the
+    # bridge_calls row they came from (soft reference, so schema-evolve can add
+    # it), the AI's certainty that the task is real, the Marathi words it came
+    # from, and whether it was flagged "check before acting" (confidence < 0.6).
+    bridge_call_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float)
+    ai_evidence: Mapped[str | None] = mapped_column(Text)
+    ai_review_suggested: Mapped[bool | None] = mapped_column(Boolean)
 
     # Content
     title: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -296,6 +296,7 @@ def _task_counts(db: Session, viewer: Optional[User] = None) -> dict[str, int]:
             n(T.task_source == "CUSTOMER"),
             n(T.task_source == "INTERNAL"),
             n(T.task_source == "ESCALATION"),
+            n(T.task_source == "CALL"),
         )
     ).one()
     return {k: int(v or 0) for k, v in zip(_COUNT_KEYS, row)}
@@ -304,6 +305,7 @@ def _task_counts(db: Session, viewer: Optional[User] = None) -> dict[str, int]:
 _COUNT_KEYS = (
     "total_tasks", "todo", "waiting", "in_progress", "done", "overdue", "due_today",
     "critical", "supplier_tasks", "customer_tasks", "internal_tasks", "escalation_tasks",
+    "call_tasks",
 )
 
 
@@ -330,6 +332,7 @@ def count_task_rows(rows: list[CommunicationTask]) -> dict[str, int]:
         "customer_tasks": c(lambda t: t.task_source == "CUSTOMER"),
         "internal_tasks": c(lambda t: t.task_source == "INTERNAL"),
         "escalation_tasks": c(lambda t: t.task_source == "ESCALATION"),
+        "call_tasks": c(lambda t: t.task_source == "CALL"),
     }
 
 

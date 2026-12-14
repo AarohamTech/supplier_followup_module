@@ -5,6 +5,7 @@
  * Business identifiers (PO, CRM, GRN, ASN, HI) stay in Latin script on purpose —
  * that is how the team and the ERP refer to them.
  */
+import { MR_CALLS } from "./i18n-mr/calls";
 import { MR_DASHBOARD } from "./i18n-mr/dashboard";
 import { MR_FOLLOWUPS } from "./i18n-mr/followups";
 import { MR_HUB } from "./i18n-mr/hub";
@@ -16,6 +17,7 @@ import { MR_TASKS } from "./i18n-mr/tasks";
 
 // Shared-screen dictionaries come first so the hand-tuned core strings below win.
 export const MR: Record<string, string> = {
+  ...MR_CALLS,
   ...MR_HUB,
   ...MR_FOLLOWUPS,
   ...MR_DASHBOARD,

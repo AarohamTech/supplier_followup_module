@@ -74,6 +74,19 @@ class Settings(BaseSettings):
     # behaviour (the default company).
     ZANFLOW_COMPANY: str = Field(default="")
 
+    # ── Call Recording Sync ("callsync") ──────────────────────────────────────
+    # The Android call-recording app's server pushes one request per recorded
+    # call to PUT /api/bridge/calls/{external_ref}: the call, its English
+    # summary, mood, transcript and the AI-extracted tasks. Guarded by its own
+    # secret (X-Webhook-Secret) so it can be rotated without touching ZanFlow;
+    # empty rejects every push (fail closed).
+    CALLSYNC_WEBHOOK_SECRET: str | None = Field(default=None)
+    # Company (code) a call is stored in when the push does not say. Pushes
+    # normally carry `owner.company_code` — the company the person signed in to
+    # on the phone. Empty falls back to the owner's pinned company, then the
+    # default company.
+    CALLSYNC_COMPANY: str = Field(default="")
+
     # ── LLM / AI (OpenAI-compatible endpoint, e.g. NVIDIA NIM) ────────────────
     LLM_ENABLED: bool = Field(default=False)
     LLM_BASE_URL: str = Field(default="https://integrate.api.nvidia.com/v1")

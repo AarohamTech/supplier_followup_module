@@ -379,7 +379,8 @@ export interface TaskAttachment {
 }
 export type TaskPriority = "LOW" | "MEDIUM" | "HIGH";
 export type TaskSignal = "GREEN" | "YELLOW" | "RED" | "BLACK";
-export type TaskSource = "SUPPLIER" | "CUSTOMER" | "INTERNAL" | "ESCALATION";
+/** CALL: found by AI in a recorded phone call (Call Recording Sync). */
+export type TaskSource = "SUPPLIER" | "CUSTOMER" | "INTERNAL" | "ESCALATION" | "CALL";
 
 export interface TaskComment {
   id: number;
@@ -623,6 +624,15 @@ export interface CommunicationTask {
   created_from_mail_id?: number | null;
   /** Communication Hub message the task was assigned from (source mail block). */
   source_message_id?: number | null;
+  external_system?: string | null;
+  external_ref?: string | null;
+  /** CALL tasks: the recorded call they came from (GET /api/calls/{id}). */
+  bridge_call_id?: number | null;
+  /** CALL tasks: the AI's certainty (0–1) and the Marathi words it came from. */
+  ai_confidence?: number | null;
+  ai_evidence?: string | null;
+  /** CALL tasks: low confidence — show as "check before acting". */
+  ai_review_suggested?: boolean | null;
   created_by_user_id?: number | null;
   assigned_to?: string | null;
   assigned_by?: string | null;
@@ -2019,4 +2029,72 @@ export interface MailLogResponse {
   counts: Record<string, number>;
   mail_types: string[];
   window: { enabled: boolean; open: boolean; next_change: string; timezone?: string | null };
+}
+
+// ─── Recorded calls (Call Recording Sync) ───────────────────────────────────
+export type CallMood = "satisfied" | "neutral" | "confused" | "worried" | "frustrated" | "angry" | "unclear";
+export type CallRisk = "none" | "low" | "medium" | "high";
+export type CallView = "all" | "complaints" | "high_risk" | "has_tasks";
+
+export interface CallSentiment {
+  label?: "positive" | "neutral" | "negative" | null;
+  score?: number | null;
+  negative_share?: number | null;
+  trend?: "improved" | "worsened" | "steady" | null;
+}
+
+export interface CallRow {
+  id: number;
+  external_ref: string;
+  owner_user_id: number | null;
+  owner_name: string | null;
+  contact_name: string | null;
+  phone_number: string | null;
+  direction: "incoming" | "outgoing" | "missed" | null;
+  started_at: string | null;
+  duration_sec: number | null;
+  summary: string | null;
+  contact_mood: CallMood | null;
+  complaint: boolean;
+  escalation_risk: CallRisk | null;
+  sentiment: CallSentiment | null;
+  task_count: number;
+}
+
+export interface CallTask {
+  id: number;
+  external_ref: string | null;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: TaskPriority;
+  due_date: string | null;
+  assigned_to: string | null;
+  progress_percent: number;
+  ai_confidence: number | null;
+  ai_evidence: string | null;
+  ai_review_suggested: boolean;
+}
+
+export interface CallDetail extends CallRow {
+  owner_email: string | null;
+  received_at: string | null;
+  mood_reason: string | null;
+  transcript: { language: string | null; text: string | null; truncated: boolean };
+  generated_by: Record<string, unknown> | null;
+  tasks: CallTask[];
+}
+
+export interface CallListResponse {
+  items: CallRow[];
+  total: number;
+  stats: { calls: number; today: number; week: number; tasks: number; complaints: number };
+  tabs: Record<CallView, number>;
+  can_see_all: boolean;
+}
+
+export interface CallOwner {
+  id: number;
+  name: string;
+  calls: number;
 }
