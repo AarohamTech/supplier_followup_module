@@ -55,6 +55,9 @@ class PoReleaseGroup(BaseModel):
     decided_by: Optional[str] = None
     decided_at: Optional[datetime] = None
     reason: Optional[str] = None
+    # Email Master (read-only): YES when the supplier has an active mapping.
+    email_mapped: bool = False
+    supplier_emails: list[str] = []
     lines: list[PoReleaseLine] = []
 
 

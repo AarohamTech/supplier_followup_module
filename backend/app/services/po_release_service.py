@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from ..models.app_setting import AppSetting
 from ..models.procurement import ProcurementRecord
 from ..models.supplier import SupplierMaster
+from ..models.supplier_email import SupplierEmail
 from ..models.user import User
 from . import notification_service as notif
 from .po_open_lines import open_line_clause
@@ -220,6 +221,44 @@ def _attach_created_by(db: Session, items: list[dict[str, Any]]) -> None:
         g["created_by"] = names.get(code, code) if code else None
 
 
+def _attach_email_mapping(db: Session, items: list[dict[str, Any]]) -> None:
+    """``email_mapped`` / ``supplier_emails``: read-only view of Email Master.
+
+    The supplier is matched by name exactly as the follow-up mailer finds its
+    recipients (``po_followup_service``): upper-cased name to SupplierMaster,
+    then that supplier's active ``supplier_emails`` rows. Every To address of
+    every active row is listed, de-duplicated. Two queries for the whole page."""
+    names = {_key_name(g["supplier_name"]) for g in items if _key_name(g["supplier_name"])}
+    master_by_name: dict[str, int] = {}
+    if names:
+        for sid, sname in db.execute(
+            select(SupplierMaster.id, SupplierMaster.supplier_name)
+            .where(func.upper(SupplierMaster.supplier_name).in_(names))
+            .order_by(SupplierMaster.id)
+        ).all():
+            master_by_name.setdefault(_key_name(sname), sid)
+    mapped: set[int] = set()
+    emails_by_id: dict[int, list[str]] = defaultdict(list)
+    if master_by_name:
+        for m in db.scalars(
+            select(SupplierEmail)
+            .where(SupplierEmail.supplier_id.in_(set(master_by_name.values())),
+                   SupplierEmail.is_active.is_(True))
+            .order_by(SupplierEmail.id)
+        ).all():
+            mapped.add(m.supplier_id)
+            seen = {e.lower() for e in emails_by_id[m.supplier_id]}
+            for e in m.to_emails or []:
+                e = (e or "").strip()
+                if e and e.lower() not in seen:
+                    seen.add(e.lower())
+                    emails_by_id[m.supplier_id].append(e)
+    for g in items:
+        sid = master_by_name.get(_key_name(g["supplier_name"]))
+        g["email_mapped"] = sid in mapped
+        g["supplier_emails"] = list(emails_by_id.get(sid, [])) if sid in mapped else []
+
+
 def list_groups(db: Session, scope_conds: Iterable[Any], *, status: str, search: str | None,
                 limit: int = 300) -> dict[str, Any]:
     """CRM-approved, open lines in the gate, grouped by vendor PO."""
@@ -245,7 +284,9 @@ def list_groups(db: Session, scope_conds: Iterable[Any], *, status: str, search:
         items.sort(key=lambda g: (g["requested_at"] or datetime.min))
     else:
         items.sort(key=lambda g: (g["decided_at"] or datetime.min), reverse=True)
-    return {"items": items[:limit], "counts": counts}
+    items = items[:limit]
+    _attach_email_mapping(db, items)
+    return {"items": items, "counts": counts}
 
 
 # ── Decide ────────────────────────────────────────────────────────────────────

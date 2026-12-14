@@ -147,7 +147,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
   };
 
   const toggleOpen = (key: string) => setOpen((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
-  const cols = decidable ? 9 : 8;
+  const cols = decidable ? 11 : 10;
 
   return (
     <div className="space-y-5">
@@ -233,7 +233,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-signal-red">{error}</div>}
 
       <div className="table-shell overflow-x-auto">
-        <table className="w-full min-w-[1000px] text-sm">
+        <table className="w-full min-w-[1240px] text-sm">
           <thead>
             <tr className="table-header text-left">
               {decidable && (
@@ -251,6 +251,8 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
               <th className="px-3 py-2.5">PO and supplier</th>
               <th className="px-3 py-2.5">Customer</th>
               <th className="px-3 py-2.5">PO created by</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Email Mapped</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Supplier Email ID</th>
               <th className="px-3 py-2.5 text-right">Lines</th>
               <th className="px-3 py-2.5 text-right">Value</th>
               <th className="px-3 py-2.5">First need date</th>
@@ -325,6 +327,26 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                               <span className="block text-xs text-brand-muted">{g.owner_emp_code}</span>
                             )}
                           </>
+                        ) : (
+                          <span className="text-brand-muted">–</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
+                            g.email_mapped ? "bg-green-50 text-signal-green" : "bg-red-50 text-signal-red"
+                          }`}
+                        >
+                          {g.email_mapped ? "YES" : "NO"}
+                        </span>
+                      </td>
+                      <td className="max-w-[240px] px-3 py-3">
+                        {!g.email_mapped ? (
+                          <span className="text-brand-muted">Not Mapped</span>
+                        ) : g.supplier_emails?.length ? (
+                          g.supplier_emails.map((e) => (
+                            <span key={e} className="block truncate text-brand-dark" title={e}>{e}</span>
+                          ))
                         ) : (
                           <span className="text-brand-muted">–</span>
                         )}

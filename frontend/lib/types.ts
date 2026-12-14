@@ -1919,6 +1919,10 @@ export interface PoReleaseGroup {
   decided_by?: string | null;
   decided_at?: string | null;
   reason?: string | null;
+  /** Email Master (read-only): the supplier has an active mapping. */
+  email_mapped?: boolean;
+  /** Every To address of the supplier's active mappings. */
+  supplier_emails?: string[];
   lines: PoReleaseLine[];
 }
 
