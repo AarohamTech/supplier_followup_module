@@ -312,6 +312,9 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                         </button>
                       </td>
                       <td className="px-3 py-3">
+                        {g.email_mapped == null ? (
+                          <span className="text-brand-muted">–</span>
+                        ) : (
                         <span
                           className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
                             g.email_mapped ? "bg-green-50 text-signal-green" : "bg-red-50 text-signal-red"
@@ -319,9 +322,12 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                         >
                           {g.email_mapped ? "YES" : "NO"}
                         </span>
+                        )}
                       </td>
                       <td className="max-w-[240px] px-3 py-3">
-                        {!g.email_mapped ? (
+                        {g.email_mapped == null ? (
+                          <span className="text-brand-muted">–</span>
+                        ) : !g.email_mapped ? (
                           <span className="text-brand-muted">Not Mapped</span>
                         ) : g.supplier_emails?.length ? (
                           g.supplier_emails.map((e) => (
