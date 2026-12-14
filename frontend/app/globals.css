@@ -195,6 +195,11 @@
     background-color: rgb(var(--card));
     border-bottom: 1px solid rgb(var(--brand-border));
   }
+  /* Dark mode: the top bar takes the brand block's black, so the whole top
+     row reads as one band. */
+  .dark .app-topbar {
+    background-color: rgb(var(--nav-bg));
+  }
   /* The client logo carries its own white square; round it on the dark rail. */
   .nav-shell img[src="/zanvar-logo.png"] { border-radius: 6px; }
   .glass {
