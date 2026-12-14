@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -100,7 +101,7 @@ function isActivePath(path: string, href: string) {
   return path === href || path.startsWith(`${href}/`);
 }
 
-function NavList({ onNavigate }: { onNavigate?: () => void }) {
+function NavList({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const path = usePathname();
   const { hasRole } = useAuth();
   return (
@@ -111,9 +112,13 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
 
         return (
           <div key={group.label}>
-            <div className="nav-group-label">
-              {group.label}
-            </div>
+            {collapsed ? (
+              <div className="mx-3 mb-2 border-t border-white/[0.08]" aria-hidden />
+            ) : (
+              <div className="nav-group-label">
+                {group.label}
+              </div>
+            )}
             <div className="space-y-1">
               {visible.map((item) => {
                 const active = isActivePath(path, item.href);
@@ -124,8 +129,11 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
                     href={item.href}
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
+                    aria-label={collapsed ? item.label : undefined}
+                    title={collapsed ? item.label : undefined}
                     className={cn(
-                      "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium active:scale-[0.97]",
+                      "group relative flex items-center rounded-md py-2 text-sm font-medium active:scale-[0.97]",
+                      collapsed ? "justify-center px-0" : "gap-3 px-3",
                       active
                         ? "bg-card text-brand-dark shadow-sm ring-1 ring-inset ring-brand-border before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r-full before:bg-signal-red"
                         : "text-brand-muted hover:bg-card hover:text-brand-dark",
@@ -136,7 +144,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
                       strokeWidth={1.8}
                       className={cn("shrink-0", active ? "text-signal-red" : "text-brand-muted group-hover:text-brand-muted")}
                     />
-                    <span className="truncate">{item.label}</span>
+                    {!collapsed && <span className="truncate">{item.label}</span>}
                   </Link>
                 );
               })}
@@ -161,15 +169,45 @@ export function currentNav(path: string): { group: string; label: string } | nul
   return best ? { group: best.group, label: best.label } : null;
 }
 
+const COLLAPSE_KEY = "hc_sidebar_collapsed";
+
 export default function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
   const { company } = useAuth();
+  // Desktop rail: ☰ shrinks it to icons only; the choice is kept per browser.
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === "1");
+    } catch {
+      /* storage blocked: start expanded */
+    }
+  }, []);
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      try {
+        window.localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1");
+      } catch {
+        /* non-fatal */
+      }
+      return !c;
+    });
   return (
     <>
-      <aside className="nav-shell hidden w-64 shrink-0 md:block">
+      <aside
+        className={cn(
+          "nav-shell hidden shrink-0 transition-[width] duration-200 ease-out md:block",
+          collapsed ? "w-16" : "w-64",
+        )}
+      >
         <div className="sticky top-0 flex h-screen flex-col">
-          <RailBrand title={company?.brand_name || "H-Connect"} href="/" />
-          <div className="flex-1 overflow-y-auto px-3 py-5">
-            <NavList />
+          <RailBrand
+            title={company?.brand_name || "H-Connect"}
+            href="/"
+            collapsed={collapsed}
+            onToggle={toggleCollapsed}
+          />
+          <div className={cn("flex-1 overflow-y-auto py-5", collapsed ? "px-2" : "px-3")}>
+            <NavList collapsed={collapsed} />
           </div>
         </div>
       </aside>
