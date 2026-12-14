@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 
-import Sidebar from "@/components/layout/Sidebar";
+import Sidebar, { SidebarBrand } from "@/components/layout/Sidebar";
 import Topbar from "@/components/layout/Topbar";
 import StoreBootstrap from "@/components/StoreBootstrap";
 import MailDraftModal from "@/components/MailDraftModal";
@@ -25,10 +25,16 @@ export default function StaffShell({ children }: { children: React.ReactNode }) 
   return (
     <>
       <StoreBootstrap />
-      <div className="flex min-h-screen bg-brand-surface">
-        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar onMenuClick={() => setSidebarOpen(true)} />
+      <div className="flex min-h-screen flex-col bg-brand-surface">
+        {/* Top row: brand block (full width, always the same) + top bar. */}
+        <div className="sticky top-0 z-30 flex">
+          <SidebarBrand />
+          <div className="min-w-0 flex-1">
+            <Topbar onMenuClick={() => setSidebarOpen(true)} />
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1">
+          <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
           <main
             key={pathname}
             className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8"

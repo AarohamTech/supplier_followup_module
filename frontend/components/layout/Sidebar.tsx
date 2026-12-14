@@ -169,9 +169,19 @@ export function currentNav(path: string): { group: string; label: string } | nul
   return best ? { group: best.group, label: best.label } : null;
 }
 
-export default function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+/** The rail's brand block (logos + name). The staff shell puts it at the left
+ * end of the top row, full width at all times, so that row never changes. */
+export function SidebarBrand() {
   const { company } = useAuth();
-  // Desktop rail: a thin strip of icons that opens to full width while the
+  return (
+    <div className="nav-shell hidden w-64 shrink-0 md:block">
+      <RailBrand title={company?.brand_name || "H-Connect"} href="/" />
+    </div>
+  );
+}
+
+export default function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+  // Desktop rail: under the top row, a thin strip of icons that opens to full width while the
   // mouse (or keyboard focus) is on it. It opens over the page, so nothing
   // underneath moves. A short delay stops it opening when the mouse only
   // passes across it.
@@ -204,11 +214,10 @@ export default function Sidebar({ open = false, onClose }: { open?: boolean; onC
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close();
           }}
           className={cn(
-            "nav-shell sticky top-0 z-40 flex h-screen flex-col overflow-hidden transition-[width,box-shadow] duration-200 ease-out",
+            "nav-shell sticky top-16 z-40 flex h-[calc(100vh-4rem)] flex-col overflow-hidden transition-[width,box-shadow] duration-200 ease-out",
             expanded ? "w-64 shadow-2xl" : "w-16",
           )}
         >
-          <RailBrand title={company?.brand_name || "H-Connect"} href="/" compact={!expanded} />
           <div className={cn("flex-1 overflow-y-auto overflow-x-hidden py-5", expanded ? "px-3" : "px-2")}>
             <NavList collapsed={!expanded} onNavigate={close} />
           </div>
