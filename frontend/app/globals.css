@@ -189,16 +189,24 @@
   }
   .nav-group-label { @apply mb-1 px-3 text-xs font-medium text-brand-muted; }
 
-  /* Top bar: white, spanning the page column only. The dark rail runs the full
-     window height beside it and carries the brand (RailBrand). */
+  /* Top bar: the same near-black as the rail's brand block in both themes, so
+     the whole top row reads as one band. Re-points the theme tokens like
+     .nav-shell does, so its text, icons and menus render light-on-dark. */
   .app-topbar {
-    background-color: rgb(var(--card));
-    border-bottom: 1px solid rgb(var(--brand-border));
-  }
-  /* Dark mode: the top bar takes the brand block's black, so the whole top
-     row reads as one band. */
-  .dark .app-topbar {
+    --brand-dark: 255 255 255;
+    --brand-muted: 156 163 175;
+    --card: 31 41 55;
+    --subtle: 31 41 55;
+    --brand-border: 31 41 55;
+    color-scheme: dark;
     background-color: rgb(var(--nav-bg));
+    color: rgb(209 213 219);
+    border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  }
+  .dark .app-topbar {
+    --card: 28 34 44;
+    --subtle: 28 34 44;
+    --brand-border: 28 34 44;
   }
   /* The client logo carries its own white square; round it on the dark rail. */
   .nav-shell img[src="/zanvar-logo.png"] { border-radius: 6px; }
