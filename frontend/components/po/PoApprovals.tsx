@@ -147,7 +147,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
   };
 
   const toggleOpen = (key: string) => setOpen((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
-  const cols = decidable ? 11 : 10;
+  const cols = decidable ? 8 : 7;
 
   return (
     <div className="space-y-5">
@@ -233,7 +233,7 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-signal-red">{error}</div>}
 
       <div className="table-shell overflow-x-auto">
-        <table className="w-full min-w-[1240px] text-sm">
+        <table className="w-full min-w-[1000px] text-sm">
           <thead>
             <tr className="table-header text-left">
               {decidable && (
@@ -249,11 +249,8 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                 </th>
               )}
               <th className="px-3 py-2.5">PO and supplier</th>
-              <th className="px-3 py-2.5">Customer</th>
-              <th className="px-3 py-2.5">PO created by</th>
               <th className="whitespace-nowrap px-3 py-2.5">Email Mapped</th>
               <th className="whitespace-nowrap px-3 py-2.5">Supplier Email ID</th>
-              <th className="px-3 py-2.5 text-right">Lines</th>
               <th className="px-3 py-2.5 text-right">Value</th>
               <th className="px-3 py-2.5">First need date</th>
               <th className="px-3 py-2.5">{tab === "PENDING" ? "Waiting since" : "PO date"}</th>
@@ -314,23 +311,6 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                           </span>
                         </button>
                       </td>
-                      <td className="max-w-[200px] px-3 py-3">
-                        <span className="line-clamp-2 text-brand-dark" title={g.customer_name ?? ""}>
-                          {g.customer_name || <span className="text-brand-muted">–</span>}
-                        </span>
-                      </td>
-                      <td className="max-w-[180px] px-3 py-3">
-                        {g.created_by ? (
-                          <>
-                            <span className="block truncate text-brand-dark" title={g.created_by}>{g.created_by}</span>
-                            {g.owner_emp_code && g.owner_emp_code !== g.created_by && (
-                              <span className="block text-xs text-brand-muted">{g.owner_emp_code}</span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-brand-muted">–</span>
-                        )}
-                      </td>
                       <td className="px-3 py-3">
                         <span
                           className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -351,7 +331,6 @@ export default function PoApprovals({ scope }: { scope: Scope }) {
                           <span className="text-brand-muted">–</span>
                         )}
                       </td>
-                      <td className="tabular px-3 py-3 text-right text-brand-dark">{g.lines.length}</td>
                       <td className="tabular whitespace-nowrap px-3 py-3 text-right font-semibold text-brand-dark">{money(g.value)}</td>
                       <td className="px-3 py-3">
                         <NeedCell date={g.earliest_need} />
