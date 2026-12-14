@@ -168,16 +168,20 @@ const PRIORITY_CHIP: Record<TaskPriority, string> = {
   LOW: "bg-subtle text-brand-muted",
 };
 
-type QueueFilter = "needs_reply" | "unread" | "important" | "drafts" | "delayed" | "tasks" | "all";
+type QueueFilter = "needs_reply" | "unread" | "read" | "important" | "drafts" | "delayed" | "tasks" | "all";
 
+// All / Unread / Read come first (All is the default). Read state never
+// changes the order of a list: rows keep their place and only their look
+// (bold, dot, badge) changes.
 const QUEUE_FILTERS: { key: QueueFilter; label: string; description: string }[] = [
-  { key: "needs_reply", label: "Needs Reply", description: "Drafts, red flags, and open work" },
+  { key: "all", label: "All", description: "Full supplier queue" },
   { key: "unread", label: "Unread", description: "Suppliers with mail you have not read" },
+  { key: "read", label: "Read", description: "Suppliers with no unread mail" },
+  { key: "needs_reply", label: "Needs Reply", description: "Drafts, red flags, and open work" },
   { key: "important", label: "Important", description: "Mail you starred as important" },
   { key: "drafts", label: "Drafts", description: "Generated mails waiting to send" },
   { key: "delayed", label: "Delayed", description: "RED and BLACK signals" },
   { key: "tasks", label: "Tasks", description: "Suppliers with open actions" },
-  { key: "all", label: "All", description: "Full supplier queue" },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -320,10 +324,21 @@ function fmtTableQty(value: number | null | undefined): string {
   return Number(value).toLocaleString("en-IN", { maximumFractionDigits: 3 });
 }
 
+/** Unread / Read filter for PO and no-PO rows; other filters keep every row.
+ * A row the user opened or toggled (sticky) always stays. */
+function readFilterRow(filter: QueueFilter, sticky: Set<string>) {
+  return (key: string, unread: number | undefined) => {
+    if (filter !== "unread" && filter !== "read") return true;
+    if (sticky.has(key)) return true;
+    return filter === "unread" ? (unread || 0) > 0 : (unread || 0) === 0;
+  };
+}
+
 function supplierMatchesFilter(s: CommHubSupplier, filter: QueueFilter): boolean {
   const signal = (s.highest_signal || "").toUpperCase();
   if (filter === "all") return true;
   if (filter === "unread") return (s.unread_inbound || 0) > 0;
+  if (filter === "read") return (s.unread_inbound || 0) === 0;
   if (filter === "important") return false; // decided by the caller (per-user stars)
   if (filter === "drafts") return s.draft_mail_count > 0;
   if (filter === "delayed") return signal === "RED" || signal === "BLACK";
@@ -378,7 +393,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   // Separate boxes: typing a PO number must not empty the supplier list.
   const [search, setSearch] = useState("");
   const [poSearch, setPoSearch] = useState("");
-  const [queueFilter, setQueueFilter] = useState<QueueFilter>("needs_reply");
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
+  // Rows the user opened or toggled while a filter is on stay listed until the
+  // filter changes or the list is refreshed: reading a mail never makes its
+  // row vanish (keys: "s:<supplier>", "p:<record id>", "o:<thread key>").
+  const [stickyRows, setStickyRows] = useState<Set<string>>(() => new Set());
+  const keepRow = useCallback((...keys: string[]) => {
+    setStickyRows((cur) => (keys.every((k) => cur.has(k)) ? cur : new Set([...cur, ...keys])));
+  }, []);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [headerMatsOpen, setHeaderMatsOpen] = useState(false);
   const [composer, setComposer] = useState("");
@@ -506,13 +528,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   const filteredSuppliers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return supplierList
-      // In "Unread", the supplier being read stays listed until the next refresh.
+      // A supplier the user opened stays listed (sticky) until the next refresh.
       .filter(
         (s) =>
           (queueFilter === "important"
             ? (importantBySupplier[s.supplier_name.toUpperCase()] || 0) > 0
             : supplierMatchesFilter(s, queueFilter)) ||
-          ((queueFilter === "unread" || queueFilter === "important") && s.supplier_name === selectedSupplierName),
+          s.supplier_name === selectedSupplierName ||
+          stickyRows.has(`s:${s.supplier_name}`),
       )
       .filter(
         (s) =>
@@ -521,10 +544,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
           (s.last_subject || "").toLowerCase().includes(q),
       )
       .sort((a, b) => {
-        // Unread (new) suppliers always float to the top.
-        const aUnread = (a.unread_inbound || 0) > 0 ? 1 : 0;
-        const bUnread = (b.unread_inbound || 0) > 0 ? 1 : 0;
-        if (aUnread !== bUnread) return bUnread - aUnread;
+        // Never by read state: reading a mail must not move its row.
         const priority =
           signalRank((b.highest_signal || "GREEN").toUpperCase()) -
           signalRank((a.highest_signal || "GREEN").toUpperCase());
@@ -533,7 +553,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         if (b.task_count !== a.task_count) return b.task_count - a.task_count;
         return new Date(b.last_activity_at || 0).getTime() - new Date(a.last_activity_at || 0).getTime();
       });
-  }, [supplierList, search, queueFilter, selectedSupplierName]);
+  }, [supplierList, search, queueFilter, selectedSupplierName, stickyRows, importantBySupplier]);
 
   // ── Search filter (PO threads of the selected supplier) ──
   // Matches the vendor PO number (2627-002867), the internal counter (005518,
@@ -541,8 +561,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   // names — so searching a PO number from Orders finds its thread here.
   const filteredPoList = useMemo(() => {
     const q = poSearch.trim().toLowerCase().replace(/^#/, "");
-    if (!q) return poList;
+    const byRead = readFilterRow(queueFilter, stickyRows);
     return poList.filter((p) => {
+      if (!byRead(`p:${p.procurement_record_id}`, p.unread_inbound)) return false;
+      if (!q) return true;
       if ((p.po_ref || "").toLowerCase().includes(q)) return true;
       if ((p.supplier_po_no || "").toLowerCase().includes(q)) return true;
       if ((p.supplier_po_nos || []).some((po) => po.toLowerCase().includes(q))) return true;
@@ -550,7 +572,13 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         (m.material_name || "").toLowerCase().includes(q),
       );
     });
-  }, [poList, poSearch]);
+  }, [poList, poSearch, queueFilter, stickyRows]);
+
+  // Mails with no PO number, under the same Unread / Read filter.
+  const filteredOtherMails = useMemo(() => {
+    const byRead = readFilterRow(queueFilter, stickyRows);
+    return otherMails.filter((om) => byRead(`o:${om.thread_key}`, om.unread_inbound));
+  }, [otherMails, queueFilter, stickyRows]);
 
   // ── Data loaders ──
   const loadKpis = useCallback(async () => {
@@ -660,6 +688,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
   const handleSelectOther = useCallback(
     async (om: OtherMailThread) => {
       if (om.thread_key === selectedOtherKey) return;
+      keepRow(`o:${om.thread_key}`);
       setSelectedProcurementId(null);
       setSelectedOtherKey(om.thread_key);
       setThread(null);
@@ -681,7 +710,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
           await hub.markThreadRead(params);
           setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
           if (unreadHere > 0) {
-            await loadOtherMails(selectedSupplierName, selectedSupplierId);
+            // Update the row in place (no reload, so nothing moves).
+            setOtherMails((list) =>
+              list.map((x) => (x.thread_key === om.thread_key ? { ...x, unread_inbound: 0 } : x)),
+            );
             dropSupplierUnread(unreadHere);
           }
         } catch {
@@ -691,13 +723,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         /* non-fatal */
       }
     },
-    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, loadOtherMails, dropSupplierUnread],
+    [selectedOtherKey, selectedSupplierId, selectedSupplierName, hub, dropSupplierUnread, keepRow],
   );
 
   // ── Select supplier ──
   const handleSelectSupplier = useCallback(
     async (supplierName: string, supplierId: number | null) => {
       if (supplierName === selectedSupplierName) return;
+      keepRow(`s:${supplierName}`);
       setSelectedSupplierName(supplierName);
       setSelectedSupplierId(supplierId);
       setSelectedProcurementId(null);
@@ -723,13 +756,14 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         }
       } catch {}
     },
-    [selectedSupplierName, loadPos, loadThread, loadTasks, loadCommitments],
+    [selectedSupplierName, loadPos, loadThread, loadTasks, loadCommitments, keepRow],
   );
 
   // ── Select PO ──
   const handleSelectPo = useCallback(
     async (procurementRecordId: number, supplierName?: string, supplierPoNo?: string, supplierPoNos?: string[]) => {
       if (procurementRecordId === selectedProcurementId) return;
+      keepRow(`p:${procurementRecordId}`);
       setSelectedProcurementId(procurementRecordId);
       setSelectedOtherKey(null);
       setThread(null);
@@ -754,8 +788,11 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
             });
             // Opened = read: every mail box in the conversation shows "Read".
             setThread((th) => (th ? { ...th, messages: th.messages.map((m) => (m.unread ? { ...m, unread: false } : m)) } : th));
-            if (unreadHere > 0 && selectedSupplierName) {
-              await loadPos(selectedSupplierName, selectedSupplierId);
+            if (unreadHere > 0) {
+              // Update the row in place (no reload, so nothing moves).
+              setPoList((list) =>
+                list.map((p) => (p.procurement_record_id === procurementRecordId ? { ...p, unread_inbound: 0 } : p)),
+              );
             }
             // Clear the supplier's unread dot/badge too (locally, no full reload).
             dropSupplierUnread(unreadHere);
@@ -776,6 +813,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
       hub,
       poList,
       dropSupplierUnread,
+      keepRow,
     ],
   );
 
@@ -814,8 +852,22 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         );
         pushToast("ok", t("Marked as unread"));
       }
-      if (inOther) await loadOtherMails(selectedSupplierName, selectedSupplierId);
-      else if (selectedSupplierName) await loadPos(selectedSupplierName, selectedSupplierId);
+      // Update the open row in place (no reload, so nothing moves). Mark
+      // unread flags the thread's latest supplier mail: 1 unread.
+      const nowUnread = wasUnread > 0 ? 0 : 1;
+      if (inOther) {
+        keepRow(`o:${selectedOtherKey}`);
+        setOtherMails((list) =>
+          list.map((x) => (x.thread_key === selectedOtherKey ? { ...x, unread_inbound: nowUnread } : x)),
+        );
+      } else if (activePo) {
+        keepRow(`p:${activePo.procurement_record_id}`);
+        setPoList((list) =>
+          list.map((p) =>
+            p.procurement_record_id === activePo.procurement_record_id ? { ...p, unread_inbound: nowUnread } : p,
+          ),
+        );
+      }
       // Refresh each mail box's Read / Unread label.
       try {
         setThread(await hub.thread(params));
@@ -829,7 +881,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
     }
   }, [
     hub, readBusy, inOther, activeOther, activePo, selectedSupplierId, selectedSupplierName,
-    selectedOtherKey, openThreadUnread, dropSupplierUnread, pushToast, t, loadOtherMails, loadPos,
+    selectedOtherKey, openThreadUnread, dropSupplierUnread, pushToast, t, keepRow,
   ]);
 
   // ── Read / Unread on ONE supplier mail (this user only) ──
@@ -847,10 +899,12 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         // Keep the badges in the list in step, without a full reload.
         const bump = (n: number | undefined) => Math.max(0, (n || 0) + delta);
         if (inOther) {
+          keepRow(`o:${selectedOtherKey}`);
           setOtherMails((list) =>
             list.map((om) => (om.thread_key === selectedOtherKey ? { ...om, unread_inbound: bump(om.unread_inbound) } : om)),
           );
         } else if (activePo) {
+          keepRow(`p:${activePo.procurement_record_id}`);
           setPoList((list) =>
             list.map((p) =>
               p.procurement_record_id === activePo.procurement_record_id ? { ...p, unread_inbound: bump(p.unread_inbound) } : p,
@@ -868,7 +922,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
         pushToast("err", t("Could not update read status"));
       }
     },
-    [hub, inOther, activePo, selectedOtherKey, selectedSupplierName, selectedSupplierId, pushToast, t],
+    [hub, inOther, activePo, selectedOtherKey, selectedSupplierName, selectedSupplierId, pushToast, t, keepRow],
   );
 
   // ── Important / Pin on ONE mail (this user only) ──
@@ -898,6 +952,7 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
 
   // ── Full refresh ──
   const loadAll = useCallback(async () => {
+    setStickyRows(new Set()); // a refresh re-applies the filter
     setLoading(true);
     setError(null);
     try {
@@ -1438,6 +1493,8 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               const count =
                 f.key === "unread"
                   ? supplierList.filter((s) => (s.unread_inbound || 0) > 0).length
+                  : f.key === "read"
+                  ? supplierList.filter((s) => (s.unread_inbound || 0) === 0).length
                   : f.key === "important"
                   ? supplierList.filter((s) => (importantBySupplier[s.supplier_name.toUpperCase()] || 0) > 0).length
                   : f.key === "drafts"
@@ -1453,7 +1510,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
               return (
                 <button
                   key={f.key}
-                  onClick={() => setQueueFilter(f.key)}
+                  onClick={() => {
+                    setQueueFilter(f.key);
+                    setStickyRows(new Set());
+                  }}
                   title={t(f.description)}
                   aria-pressed={active}
                   className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold active:scale-[0.97] ${
@@ -1542,10 +1602,10 @@ export default function CommunicationHub({ hub, showCustomers = false }: Communi
                           ) : (
                             <>
                               <div className="hub-scroll max-h-[420px] space-y-1 overflow-y-auto">
-                                {otherMails.length === 0 ? (
+                                {filteredOtherMails.length === 0 ? (
                                   <div className="px-2.5 py-2 text-[13px] text-brand-muted">{t("No mails without a PO for this supplier.")}</div>
                                 ) : (
-                                  otherMails.map((om) => (
+                                  filteredOtherMails.map((om) => (
                                     <OtherMailRow
                                       key={om.thread_key}
                                       t={om}

@@ -14,6 +14,7 @@ export const MR_HUB: Record<string, string> = {
   "Marked as read": "वाचलेले म्हणून चिन्हांकित केले",
   "Could not update read status": "वाचल्याची स्थिती बदलता आली नाही",
   Read: "वाचले",
+  "Suppliers with no unread mail": "न वाचलेले मेल नसलेले पुरवठादार",
   Important: "महत्त्वाचे",
   "Mail you starred as important": "तुम्ही महत्त्वाचे म्हणून चिन्हांकित केलेले मेल",
   "Mark as important": "महत्त्वाचे म्हणून चिन्हांकित करा",

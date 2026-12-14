@@ -251,7 +251,8 @@ class PoListCountsTests(unittest.TestCase):
             a2 = line("A2", "PO-A", "VPO-A", signal="GREEN")
             b1 = line("B1", "PO-B", "VPO-B", signal="GREEN")
             c1 = line("C1", "PO-C", "VPO-C", po_status="CLOSED")  # closed, has unread
-            d1 = line("D1", "PO-D", "VPO-D", po_status="CLOSED")  # closed, nothing unread
+            d1 = line("D1", "PO-D", "VPO-D", po_status="CLOSED")  # closed, read but recent
+            e1 = line("E1", "PO-E", "VPO-E", po_status="CLOSED")  # closed, read and old
 
             def msg(**kw):
                 base = dict(direction="INCOMING", channel="EMAIL", status="RECEIVED",
@@ -268,6 +269,8 @@ class PoListCountsTests(unittest.TestCase):
             msg(direction="OUTGOING", procurement_record_id=a1.id, supplier_po_no="PO-A")  # not inbound
             msg(procurement_record_id=c1.id, supplier_po_no="PO-C", created_at=t1)  # unread on closed
             msg(procurement_record_id=d1.id, supplier_po_no="PO-D", created_at=t1, read_at=t1)
+            old = NOW - timedelta(days=hub.CLOSED_THREAD_RECENT_DAYS + 5)
+            msg(procurement_record_id=e1.id, supplier_po_no="PO-E", created_at=old, read_at=old)
             for rid, at in ((a1.id, t1), (a2.id, t2), (b1.id, t1)):
                 db.add(MailHistory(procurement_record_id=rid, supplier_name="ACME TOOLS",
                                    supplier_po_no="PO-A", material_name="m", to_emails=[],
@@ -280,7 +283,9 @@ class PoListCountsTests(unittest.TestCase):
             db.commit()
 
             rows = {r["po_ref"]: r for r in hub.supplier_pos_by_id(supplier_id=s.id, db=db)}
-            self.assertEqual(set(rows), {"VPO-A", "VPO-B", "VPO-C"})  # VPO-D hidden
+            # Reading a reply never hides its thread: VPO-D (read, recent) stays;
+            # only VPO-E (read, supplier silent for 30+ days) is hidden.
+            self.assertEqual(set(rows), {"VPO-A", "VPO-B", "VPO-C", "VPO-D"})
 
             a = rows["VPO-A"]
             self.assertEqual(a["unread_inbound"], 2)  # a1 unread + counter-only

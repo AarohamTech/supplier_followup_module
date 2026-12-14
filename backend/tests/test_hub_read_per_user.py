@@ -273,6 +273,41 @@ class PerUserReadTests(unittest.TestCase):
                 hub.set_message_flags(message_id=99999, pinned=True, db=db, viewer=vijay)
             self.assertEqual(ctx.exception.status_code, 404)
 
+    def test_reading_never_reorders_lists(self):
+        """WhatsApp-style: read state changes a row's look, never its place."""
+        with _temp_db() as db:
+            vijay = _user(db, "Vijay", "user")
+            sup, _rec = _supplier(db, po="ACME-1")
+            db.add(ProcurementRecord(crm_no="C-2", material_name="Nut", supplier_po_no="ACME-2",
+                                     supplier_name="ACME TOOLS"))
+            _beta, _ = _supplier(db, name="BETA STEEL", po="BETA-1")
+            db.commit()
+            _incoming(db, po="ACME-2")                       # unread on the 2nd PO
+            _incoming(db, name="BETA STEEL", po="BETA-1")    # unread for BETA
+            _incoming(db, po=None, subject="price list")     # no-PO threads
+            _incoming(db, po=None, subject="holiday notice")
+
+            def po_order():
+                return [p["supplier_po_no"] for p in hub.supplier_pos_by_id(supplier_id=sup.id, db=db, viewer=vijay)]
+
+            def other_order():
+                return [o["thread_key"] for o in hub.list_other_mails(
+                    supplier_id=sup.id, supplier_name="ACME TOOLS", db=db, viewer=vijay)]
+
+            def supplier_order():
+                return [s["supplier_name"] for s in hub.list_suppliers(db=db, viewer=vijay)]
+
+            before = (po_order(), other_order(), supplier_order())
+            hub.mark_thread_read(supplier_po_no="ACME-2", db=db, viewer=vijay)
+            hub.mark_thread_read(supplier_po_no="BETA-1", db=db, viewer=vijay)
+            hub.mark_thread_read(supplier_id=sup.id, supplier_name="ACME TOOLS",
+                                 non_po_subject="price list", db=db, viewer=vijay)
+            after_read = (po_order(), other_order(), supplier_order())
+            self.assertEqual(before, after_read)
+
+            hub.mark_thread_unread(supplier_po_no="ACME-2", db=db, viewer=vijay)
+            self.assertEqual(before, (po_order(), other_order(), supplier_order()))
+
     def test_without_user_keeps_old_shared_behaviour(self):
         with _temp_db() as db:
             _supplier(db)
