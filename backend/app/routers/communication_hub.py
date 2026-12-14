@@ -8,7 +8,7 @@ Only consumes those systems as data sources and triggers them via their own serv
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -90,6 +90,9 @@ def _read_scope(staff: Optional[StaffScope], viewer: Optional[User]) -> str:
 # Out-of-scope targets answer 404 so ids never leak.
 # ─────────────────────────────────────────────────────────────────────────────
 _NOT_FOUND = "Not found"
+# A fully closed PO stays in the hub while the supplier wrote within this many
+# days (read or not), so reading a reply never makes its thread disappear.
+CLOSED_THREAD_RECENT_DAYS = 30
 
 
 def _resolve_supplier_name(
@@ -585,7 +588,7 @@ def _list_suppliers_uncached(
 
     result.sort(
         key=lambda s: (
-            -(1 if s.get("unread_inbound") else 0),  # unread (new) suppliers first
+            # Never by read state: reading a mail must not move its supplier.
             -_SIGNAL_RANK.get(_norm_signal(s["highest_signal"]), 1),
             -(1 if s["last_activity_at"] else 0),
         )
@@ -1011,19 +1014,23 @@ def _pos_for_supplier(
             if (rid is not None and rid in rids) or (rid is None and po in ctrs)
         ]
 
+    # A closed PO the supplier wrote about in this window stays listed.
+    closed_recent_since = datetime.utcnow() - timedelta(days=CLOSED_THREAD_RECENT_DAYS)
     result: list[dict[str, Any]] = []
     for _key, bucket_items in buckets.items():
         # Open lines only (po_open_lines). A fully closed PO thread is hidden,
-        # unless the supplier wrote and nobody has read it yet — a reply must
-        # never vanish from the hub. Such a thread is flagged "closed".
+        # unless the supplier wrote recently or it still has unread mail — a
+        # reply must never vanish from the hub, and reading it must not hide
+        # it either (the rule does not depend on read state alone). Such a
+        # thread is flagged "closed".
         items = open_lines(bucket_items)
         po_closed = not items
         if po_closed:
             all_counters = sorted({r.supplier_po_no for r in bucket_items if r.supplier_po_no})
-            unread_closed = sum(
-                1 for unread, _c in _thread_msgs(all_counters, [r.id for r in bucket_items]) if unread
-            )
-            if not unread_closed:
+            closed_msgs = _thread_msgs(all_counters, [r.id for r in bucket_items])
+            unread_closed = sum(1 for unread, _c in closed_msgs if unread)
+            recent_closed = any(c is not None and c >= closed_recent_since for _u, c in closed_msgs)
+            if not unread_closed and not recent_closed:
                 continue
             items = list(bucket_items)
         po_no = items[0].supplier_po_no
@@ -1079,7 +1086,7 @@ def _pos_for_supplier(
     rank_dir = {"BLACK": 0, "RED": 1, "YELLOW": 2, "GREEN": 3}
     result.sort(
         key=lambda r: (
-            0 if (r.get("unread_inbound") or 0) > 0 else 1,  # unread (new) POs first
+            # Never by read state: reading a mail must not move its PO.
             rank_dir.get(_norm_signal(r["signal"]), 3),
             r.get("shipment_date") or "9999-99-99",
         )
@@ -1793,9 +1800,9 @@ def list_other_mails(
                 "last_activity_at": latest.created_at.isoformat() if latest.created_at else None,
             }
         )
-    # Unread threads first, then most recent activity first.
+    # Most recent activity first. Never by read state: reading a mail must
+    # not move its thread.
     result.sort(key=lambda r: r["last_activity_at"] or "", reverse=True)
-    result.sort(key=lambda r: 0 if r["unread_inbound"] else 1)
     return result
 
 
