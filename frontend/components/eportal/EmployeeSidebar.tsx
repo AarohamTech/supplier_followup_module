@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ClipboardList, LayoutDashboard, FileSpreadsheet, Inbox, Mail, MessagesSquare, ListChecks, ListFilter, PieChart, Send, Truck, UserCheck, X, CalendarCheck, PackageCheck
+import { ClipboardList, LayoutDashboard, FileSpreadsheet, Inbox, Mail, MessagesSquare, ListChecks, ListFilter, PieChart, Send, Truck, UserCheck, X, CalendarCheck, PackageCheck, Phone
 } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
@@ -41,6 +41,7 @@ const items = [
   { href: "/eportal/po-approvals", label: "PO Approvals", icon: PackageCheck },
   { href: "/eportal/commitment-approvals", label: "Commitment Approvals", icon: CalendarCheck },
   { href: "/eportal/tasks", label: "My Tasks", icon: ListChecks },
+  { href: "/eportal/calls", label: "My Calls", icon: Phone },
   { href: "/eportal/communication", label: "Communication", icon: MessagesSquare },
   { href: "/eportal/compose", label: "Compose Mail", icon: Send },
   { href: "/eportal/shipments", label: "My Shipments", icon: Truck },

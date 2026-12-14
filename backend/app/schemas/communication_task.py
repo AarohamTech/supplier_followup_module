@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 TaskStatus = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,32}$")]
 TaskPriority = Literal["LOW", "MEDIUM", "HIGH"]
 TaskSignal = Literal["GREEN", "YELLOW", "RED", "BLACK"]
-TaskSource = Literal["SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION"]
+TaskSource = Literal["SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION", "CALL"]
 
 
 class CommunicationTaskBase(BaseModel):
@@ -67,6 +67,20 @@ class CommunicationTaskUpdate(BaseModel):
 _LEGACY_PRIORITY = {"P0": "HIGH", "P1": "HIGH", "P2": "MEDIUM", "P3": "LOW"}
 
 
+class SourceCallOut(BaseModel):
+    """The call a CALL task came from, inlined on the task for other apps."""
+
+    call_id: int
+    external_ref: str
+    contact_name: Optional[str] = None
+    phone_number: Optional[str] = None
+    started_at: Optional[datetime] = None
+    summary: Optional[str] = None
+    contact_mood: Optional[str] = None
+    complaint: bool = False
+    escalation_risk: Optional[str] = None
+
+
 class CommunicationTaskOut(CommunicationTaskBase):
     model_config = ConfigDict(from_attributes=True)
 
@@ -105,7 +119,7 @@ class CommunicationTaskOut(CommunicationTaskBase):
     @field_validator("task_source", mode="before")
     @classmethod
     def _coerce_source(cls, v):
-        return v if v in ("SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION") else "INTERNAL"
+        return v if v in ("SUPPLIER", "CUSTOMER", "INTERNAL", "ESCALATION", "CALL") else "INTERNAL"
 
     id: int
 
@@ -118,6 +132,16 @@ class CommunicationTaskOut(CommunicationTaskBase):
     external_system: Optional[str] = None
     external_ref: Optional[str] = None
     external_url: Optional[str] = None
+
+    # Tasks found in a recorded call (task_source "CALL"). `source_call` is
+    # filled in by the routes that serve other apps (GET /api/me/tasks) so they
+    # can show "From call with …" without a second request; elsewhere it is null
+    # and the web fetches the call by `bridge_call_id` when it needs it.
+    bridge_call_id: Optional[int] = None
+    ai_confidence: Optional[float] = None
+    ai_evidence: Optional[str] = None
+    ai_review_suggested: Optional[bool] = None
+    source_call: Optional[SourceCallOut] = None
 
     assigned_by_user_id: Optional[int] = None
     created_by_user_id: Optional[int] = None

@@ -117,6 +117,10 @@ import type {
   TaskBoardColumn,
   TaskAttachment,
   TaskSourceMessage,
+  CallDetail,
+  CallListResponse,
+  CallOwner,
+  CallView,
 } from "./types";
 import { getToken, setToken, LOGIN_PATH } from "./auth-token";
 
@@ -882,6 +886,29 @@ export const api = {
       { method: "POST" },
     ),
 
+  // ─── Recorded calls (Call Recording Sync) ─────────────────────────────
+  // Staff and employee logins: own calls; managers/admins: everyone's.
+  listCalls: (params: {
+    view?: CallView;
+    owner_user_id?: number | null;
+    q?: string;
+    days?: number | null;
+    limit?: number;
+    offset?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (params.view && params.view !== "all") q.append("view", params.view);
+    if (params.owner_user_id) q.append("owner_user_id", String(params.owner_user_id));
+    if (params.q?.trim()) q.append("q", params.q.trim());
+    if (params.days) q.append("days", String(params.days));
+    if (params.limit) q.append("limit", String(params.limit));
+    if (params.offset) q.append("offset", String(params.offset));
+    const qs = q.toString();
+    return http<CallListResponse>(`/api/calls${qs ? `?${qs}` : ""}`);
+  },
+  getCall: (id: number) => http<CallDetail>(`/api/calls/${id}`),
+  callOwners: () => http<CallOwner[]>(`/api/calls/owners`),
+
   // ─── Unified Tasks ────────────────────────────────────────────────────
   getTasksDashboard: () =>
     http<CommunicationDashboard & {
@@ -890,6 +917,7 @@ export const api = {
       customer_tasks?: number;
       internal_tasks?: number;
       escalation_tasks?: number;
+      call_tasks?: number;
     }>(`/api/tasks/dashboard`),
 
   listUnifiedTasks: (params: {

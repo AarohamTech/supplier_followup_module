@@ -32,6 +32,7 @@ import {
   X,
   CalendarCheck,
   PackageCheck,
+  Phone,
 } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
@@ -78,6 +79,7 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/mail-log", label: "Mail Log", icon: ScrollText, minRole: "viewer" },
       { href: "/approvals", label: "Approvals", icon: MailCheck, minRole: "manager" },
       { href: "/tasks", label: "Tasks", icon: ListChecks },
+      { href: "/calls", label: "Calls", icon: Phone },
       { href: "/tasks/analytics", label: "Task Analytics", icon: Activity, minRole: "viewer" },
       { href: "/reports", label: "Reports", icon: BarChart3 },
     ],

@@ -259,6 +259,27 @@ export const Mail = make(
     <path d="m4.5 7.5 7.5 5.5 7.5-5.5" />
   </>,
 );
+/** Calls: a handset. */
+export const Phone = make(
+  "Phone",
+  <path d="M6.6 3.8h2.6l1.4 3.9-1.9 1.3a10.6 10.6 0 0 0 6.3 6.3l1.3-1.9 3.9 1.4v2.6a1.8 1.8 0 0 1-1.9 1.8A15.9 15.9 0 0 1 4.8 5.7a1.8 1.8 0 0 1 1.8-1.9Z" />,
+);
+/** Incoming call: handset with an arrow pointing in. */
+export const PhoneIncoming = make(
+  "PhoneIncoming",
+  <>
+    <path d="M6.6 3.8h2.6l1.4 3.9-1.9 1.3a10.6 10.6 0 0 0 6.3 6.3l1.3-1.9 3.9 1.4v2.6a1.8 1.8 0 0 1-1.9 1.8A15.9 15.9 0 0 1 4.8 5.7a1.8 1.8 0 0 1 1.8-1.9Z" />
+    <path d="M20 4l-5 5M15 5v4h4" />
+  </>,
+);
+/** Outgoing call: handset with an arrow pointing out. */
+export const PhoneOutgoing = make(
+  "PhoneOutgoing",
+  <>
+    <path d="M6.6 3.8h2.6l1.4 3.9-1.9 1.3a10.6 10.6 0 0 0 6.3 6.3l1.3-1.9 3.9 1.4v2.6a1.8 1.8 0 0 1-1.9 1.8A15.9 15.9 0 0 1 4.8 5.7a1.8 1.8 0 0 1 1.8-1.9Z" />
+    <path d="M15 9l5-5M16 4h4v4" />
+  </>,
+);
 export const Inbox = make(
   "Inbox",
   <>

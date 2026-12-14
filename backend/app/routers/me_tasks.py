@@ -26,6 +26,7 @@ from ..database import get_db
 from ..models.communication_task import CommunicationTask
 from ..models.user import User
 from ..schemas.communication_task import CommunicationTaskOut
+from ..services.callsync_service import attach_source_calls
 from .communication import my_tasks_rows
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -60,4 +61,8 @@ def my_tasks(
             t for t in rows
             if (t.status or "").upper() != "DONE" and t.due_date is not None and t.due_date < now
         ]
-    return rows[:limit]
+    rows = rows[:limit]
+    # Tasks found in a recorded call carry a short `source_call` summary, so
+    # the phone app can show "From call with …" without another request.
+    attach_source_calls(db, rows)
+    return rows

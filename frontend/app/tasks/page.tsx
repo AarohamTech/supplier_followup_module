@@ -36,6 +36,7 @@ import PageHeader from "@/components/layout/PageHeader";
 import { AssigneePicker, WatcherPicker } from "@/components/tasks/AssigneePicker";
 import TaskCreateForm from "@/components/tasks/TaskCreateForm";
 import SourceMailBlock from "@/components/tasks/SourceMailBlock";
+import TaskCallBlock, { ReviewBadge, sourceLabel } from "@/components/calls/TaskCallBlock";
 import { ExportButton } from "@/components/reports/WorkloadShared";
 import {
   AssignedByMePanel,
@@ -69,6 +70,7 @@ const SOURCE_OPTIONS: { value: TaskSource | ""; label: string }[] = [
   { value: "CUSTOMER", label: "Customer" },
   { value: "INTERNAL", label: "Internal" },
   { value: "ESCALATION", label: "Escalation" },
+  { value: "CALL", label: "From calls (AI)" },
 ];
 
 const PRIORITY_OPTS = ["LOW", "MEDIUM", "HIGH"];
@@ -84,6 +86,7 @@ const SOURCE_BADGE: Record<string, string> = {
   CUSTOMER: "bg-cyan-100 text-cyan-700",
   INTERNAL: "bg-subtle text-brand-muted",
   ESCALATION: "bg-rose-100 text-rose-700",
+  CALL: "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
 };
 
 const staffAttachments: TaskAttachmentAdapter = {
@@ -533,7 +536,7 @@ export default function TasksPage() {
                         </td>
                         <td className="py-2 pr-3">
                           <span className={`text-[10px] px-1.5 py-0.5 rounded ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
-                            {t(task.task_source || "SUPPLIER")}
+                            {sourceLabel(task.task_source, t)}
                           </span>
                         </td>
                         <td className="py-2 pr-3">
@@ -646,8 +649,9 @@ function TaskCard({ task, onOpen }: { task: CommunicationTask; onOpen: () => voi
       </div>
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
         <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
-          {t(task.task_source || "SUPPLIER")}
+          {sourceLabel(task.task_source, t)}
         </span>
+        <ReviewBadge task={task} />
         <span className="inline-flex items-center gap-1 text-[10px] text-brand-muted">
           <span className={`h-2 w-2 rounded-full ${signalDot(task.signal)}`} /> {task.signal}
         </span>
@@ -843,6 +847,9 @@ function TaskDrawer({
             {/* Mail the task was assigned from (subject, sender, excerpt, files) */}
             <SourceMailBlock task={task} load={api.taskSourceMessage} attachmentEndpoint={staffAttachments.downloadUrl} />
 
+            {/* Recorded call the task came from (CALL tasks) */}
+            <TaskCallBlock task={task} callsHref="/calls" />
+
             {/* AI Summary */}
             <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-3">
               <div className="flex items-center justify-between">
@@ -1007,7 +1014,7 @@ function TaskDrawer({
                 <Link2 size={12} /> {t("Linked context")}
               </div>
               <div className="text-xs flex flex-col gap-1 text-brand-dark">
-                <span>{t("Source")}: <b>{t(task.task_source || "SUPPLIER")}</b></span>
+                <span>{t("Source")}: <b>{sourceLabel(task.task_source, t)}</b></span>
                 {task.supplier_name && <span>{t("Supplier")}: {task.supplier_name}</span>}
                 {task.supplier_po_no && <span>{t("PO")}: {task.supplier_po_no}</span>}
                 {task.material_name && <span>{t("Material")}: {task.material_name}</span>}

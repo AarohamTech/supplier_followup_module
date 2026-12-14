@@ -21,6 +21,7 @@ import {
 import { AttachButton, AttachmentDropArea } from "@/components/attachments/Attachments";
 import { AssigneePicker } from "@/components/tasks/AssigneePicker";
 import SourceMailBlock from "@/components/tasks/SourceMailBlock";
+import TaskCallBlock, { ReviewBadge, sourceLabel } from "@/components/calls/TaskCallBlock";
 import { ExportButton } from "@/components/reports/WorkloadShared";
 import {
   AssignedByMePanel,
@@ -57,6 +58,7 @@ const SOURCE_OPTIONS: { value: TaskSource | ""; label: string }[] = [
   { value: "CUSTOMER", label: "Customer" },
   { value: "INTERNAL", label: "Internal" },
   { value: "ESCALATION", label: "Escalation" },
+  { value: "CALL", label: "From calls (AI)" },
 ];
 
 const PRIORITY_OPTS = ["LOW", "MEDIUM", "HIGH"];
@@ -73,6 +75,7 @@ const SOURCE_BADGE: Record<string, string> = {
   CUSTOMER: "bg-subtle text-brand-dark",
   INTERNAL: "bg-subtle text-brand-muted",
   ESCALATION: "bg-ink text-white",
+  CALL: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
 };
 
 const PANEL_KEY = "eportal-tasks-assigned-panel";
@@ -148,6 +151,8 @@ export interface PortalTaskAdapter {
   exportMineUrl?: string;
   /** Source mail block (mail the task was assigned from) on the detail view. */
   sourceMessage?: (id: number) => Promise<{ source: TaskSourceMessage | null }>;
+  /** Calls page of this portal: shows the "From call" block on CALL tasks. */
+  callsHref?: string;
 }
 
 export interface PortalTaskPermissions {
@@ -488,7 +493,7 @@ export default function PortalTaskWorkspace({
                         </td>
                         <td className="py-2 pr-3">
                           <span className={`text-[10px] px-1.5 py-0.5 rounded ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
-                            {t(task.task_source || "SUPPLIER")}
+                            {sourceLabel(task.task_source, t)}
                           </span>
                         </td>
                         <td className="py-2 pr-3">
@@ -610,8 +615,9 @@ function PortalTaskCard({
       </div>
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${SOURCE_BADGE[task.task_source || "SUPPLIER"]}`}>
-          {t(task.task_source || "SUPPLIER")}
+          {sourceLabel(task.task_source, t)}
         </span>
+        <ReviewBadge task={task} />
         <span className="inline-flex items-center gap-1 text-[11px] text-brand-muted">
           <span className={`h-2 w-2 rounded-full ${signalDot(task.signal)}`} /> {task.signal}
         </span>
@@ -908,6 +914,9 @@ function PortalTaskDrawer({
               />
             )}
 
+            {/* Recorded call the task came from (CALL tasks; employee portal only) */}
+            {adapter.callsHref && <TaskCallBlock task={task} callsHref={adapter.callsHref} />}
+
             {adapter.attachments && (
               <TaskAttachmentsSection
                 taskId={task.id}
@@ -1010,7 +1019,7 @@ function PortalTaskDrawer({
                 <Link2 size={12} /> {t("Linked context")}
               </div>
               <div className="text-xs flex flex-col gap-1 text-brand-dark">
-                <span>{t("Source")}: <b>{t(task.task_source || "SUPPLIER")}</b></span>
+                <span>{t("Source")}: <b>{sourceLabel(task.task_source, t)}</b></span>
                 {task.supplier_name && <span>{t("Supplier")}: {task.supplier_name}</span>}
                 {task.supplier_po_no && <span>{t("PO")}: {task.supplier_po_no}</span>}
                 {task.material_name && <span>{t("Material")}: {task.material_name}</span>}
