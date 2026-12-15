@@ -180,3 +180,32 @@ class SignalQuantityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CustomerPoColumnTests(unittest.TestCase):
+    """Customer workload export: no separate "PO No" column; "Customer PO No"
+    shows the last 6 characters as text (leading zeros kept)."""
+
+    setUp = SignalQuantityTests.setUp
+    tearDown = SignalQuantityTests.tearDown
+
+    def test_po_lines_sheet_short_customer_po(self):
+        self.b1.po_no = "118262770111005049"
+        self.db.commit()
+        resp = reports.workload_customer_export(name=CUST, signal=None, db=self.db)
+
+        async def _collect():
+            return b"".join([c async for c in resp.body_iterator])
+        ws = load_workbook(io.BytesIO(asyncio.run(_collect())))["PO Lines"]
+        headers = [c.value for c in ws[1]]
+        self.assertNotIn("PO No", headers)
+        self.assertEqual(headers.count("Customer PO No"), 1)
+        col = headers.index("Customer PO No")
+        by_material = {r[headers.index("Material")]: r[col]
+                       for r in ws.iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(by_material["Item C1"], "005049")   # text, zeros kept
+        self.assertEqual(by_material["Item C2"], "PO-1")     # no customer PO: own PO no
+        self.assertEqual(self.b1.po_no, "118262770111005049")  # DB value untouched
+
+    def test_other_exports_keep_po_no(self):
+        self.assertEqual(reports._PENDING_PO_HEADERS[0], "PO No")
