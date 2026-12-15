@@ -11,6 +11,9 @@ import type { CompanyBrief } from "@/lib/types";
 
 import s from "./login.module.css";
 
+/** Hariom Tech YouTube channel with H-Connect training videos. */
+const TRAINING_VIDEOS_URL = "https://www.youtube.com/@hariomtech-j9757m";
+
 // Small stroke icons for the form (Lucide-style, 24px grid).
 const ICONS = {
   user: <><circle cx="12" cy="8" r="4" /><path d="M20 21a8 8 0 0 0-16 0" /></>,
@@ -218,6 +221,21 @@ export default function LoginPage() {
               {!submitting && <Icon name="arrow" className={s.arrow} />}
             </button>
           </form>
+
+          <a
+            href={TRAINING_VIDEOS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${s.videos} ${s.rise}`}
+            style={{ "--i": 3 } as React.CSSProperties}
+            aria-label="Watch H-Connect training videos on YouTube (opens in a new tab)"
+          >
+            <svg viewBox="0 0 28 20" width="24" height="17" aria-hidden="true">
+              <rect width="28" height="20" rx="5" fill="#FF0000" />
+              <path d="M11 5.5v9l8-4.5z" fill="#fff" />
+            </svg>
+            <span>Watch training videos</span>
+          </a>
 
           <div className={`${s.powered} ${s.rise}`} style={{ "--i": 3 } as React.CSSProperties}>
             <Logo size={14} />

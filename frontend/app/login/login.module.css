@@ -217,9 +217,14 @@
 .arrow { width: 18px; height: 18px; transition: transform 0.25s var(--ease-out); }
 .btn:hover .arrow { transform: translateX(3px); }
 
-.powered { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 28px; font-size: 12px; color: rgb(var(--muted)); }
+.powered { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 20px; font-size: 12px; color: rgb(var(--muted)); }
 .powered svg { color: rgb(var(--accent)); }
 .powered b { font-weight: 600; color: rgb(var(--ink)); }
+
+/* YouTube training videos link, under the Sign in button */
+.videos { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 18px; padding: 10px 12px; border: 1px solid rgb(var(--border)); border-radius: 10px; font-size: 13.5px; font-weight: 500; color: rgb(var(--ink)); text-decoration: none; transition: border-color 0.15s, background-color 0.15s; }
+.videos:hover { border-color: #FF0000; background-color: rgba(255, 0, 0, 0.04); }
+.videos:focus-visible { outline: 2px solid #FF0000; outline-offset: 2px; }
 
 /* entrance: each block rises in turn (--i sets the order) */
 .rise { opacity: 0; transform: translateY(12px); animation: rise 0.8s var(--ease-out) forwards; animation-delay: calc(var(--i, 0) * 90ms + 100ms); }
