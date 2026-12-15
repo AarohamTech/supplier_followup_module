@@ -6,6 +6,8 @@ lower ones via `role_at_least()`:
     admin  (4) → everything, including user management
     manager(3) → approve/send mail, escalate, edit settings/automation
     user   (2) → operational work: drafts, tasks, triage, record edits
+    account(2) → same rank and access as user (a separate label for the
+                 accounts team)
     viewer (1) → read-only
 
 This module has no framework dependencies so it can be imported anywhere
@@ -18,6 +20,9 @@ class Role:
     ADMIN = "admin"
     MANAGER = "manager"
     USER = "user"
+    # Accounts team. Same rank as USER, so every `role_at_least` guard treats
+    # it exactly like a user — no extra or fewer permissions.
+    ACCOUNT = "account"
     VIEWER = "viewer"
     # External supplier portal account. Deliberately OUTSIDE the staff ladder
     # (rank 0) so it never satisfies any staff guard; account type is decided by
@@ -32,16 +37,23 @@ class Role:
 # Ordered low → high. Order matters for UI dropdowns and ranking. This is the
 # *staff* ladder only — `supplier`/`employee` are intentionally excluded so admin
 # user dropdowns and `require_role` comparisons stay unchanged.
-ALL_ROLES: tuple[str, ...] = (Role.VIEWER, Role.USER, Role.MANAGER, Role.ADMIN)
+ALL_ROLES: tuple[str, ...] = (Role.VIEWER, Role.USER, Role.ACCOUNT, Role.MANAGER, Role.ADMIN)
 
 # Every role string the system recognises (staff ladder + portal account labels).
 KNOWN_ROLES: tuple[str, ...] = ALL_ROLES + (Role.SUPPLIER, Role.EMPLOYEE)
 
 DEFAULT_ROLE = Role.VIEWER
 
-# Staff roles rank 1..4; supplier/employee rank 0 (below viewer) so role_at_least
-# never admits a portal account to a staff-gated endpoint.
-_RANK: dict[str, int] = {role: idx + 1 for idx, role in enumerate(ALL_ROLES)}
+# Staff roles rank 1..4 (account shares user's rank); supplier/employee rank 0
+# (below viewer) so role_at_least never admits a portal account to a staff-gated
+# endpoint.
+_RANK: dict[str, int] = {
+    Role.VIEWER: 1,
+    Role.USER: 2,
+    Role.ACCOUNT: 2,
+    Role.MANAGER: 3,
+    Role.ADMIN: 4,
+}
 _RANK[Role.SUPPLIER] = 0
 _RANK[Role.EMPLOYEE] = 0
 
