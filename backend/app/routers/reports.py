@@ -862,6 +862,27 @@ def _pending_po_sheet_rows(rows: list[dict[str, Any]]) -> list[list[Any]]:
     ]
 
 
+# Customer workload export: the separate "PO No" column duplicated the tail of
+# the long customer PO number, so the sheet keeps one "Customer PO No" column
+# showing only its last 6 characters (as text, so leading zeros stay).
+_CUSTOMER_PO_HEADERS = [h for h in _PENDING_PO_HEADERS if h != "PO No"]
+
+
+def _short_po(value: Any) -> Optional[str]:
+    s = "".join(str(value).split()) if value is not None else ""
+    return s[-6:] if s else None
+
+
+def _customer_po_sheet_rows(rows: list[dict[str, Any]]) -> list[list[Any]]:
+    out = []
+    for r, line in zip(rows, _pending_po_sheet_rows(rows)):
+        line = line[1:]  # drop "PO No"
+        i = _CUSTOMER_PO_HEADERS.index("Customer PO No")
+        line[i] = _short_po(r.get("customer_po_no") or r.get("supplier_po_no"))
+        out.append(line)
+    return out
+
+
 def _open_task_sheet_rows(rows: list[dict[str, Any]]) -> list[list[Any]]:
     return [
         [t["title"], t["priority"], t["status"], t["signal"], t["task_source"],
@@ -1000,8 +1021,8 @@ def workload_customer_export(
         *_signal_rows(p),
         ["Signal filter", d["signal_filter"] or "ALL"],
     ])
-    _add_sheet(wb, "PO Lines", _PENDING_PO_HEADERS,
-               _pending_po_sheet_rows(d["pending_pos"]))
+    _add_sheet(wb, "PO Lines", _CUSTOMER_PO_HEADERS,
+               _customer_po_sheet_rows(d["pending_pos"]))
     if d["signal_filter"]:
         q = _signal_quantity_lines(db, name, d["signal_filter"])
         _add_sheet(
