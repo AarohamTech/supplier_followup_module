@@ -80,6 +80,7 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/approvals", label: "Approvals", icon: MailCheck, minRole: "manager" },
       { href: "/tasks", label: "Tasks", icon: ListChecks },
       { href: "/calls", label: "Calls", icon: Phone },
+      { href: "/my-workload", label: "My Workload", icon: PieChart, minRole: "user" },
       { href: "/tasks/analytics", label: "Task Analytics", icon: Activity, minRole: "viewer" },
       { href: "/reports", label: "Reports", icon: BarChart3 },
     ],
@@ -87,7 +88,7 @@ const groups: { label: string; items: NavItem[] }[] = [
   {
     label: "Administration",
     items: [
-      { href: "/reports/workload", label: "Workload Report", icon: PieChart, minRole: "admin" },
+      { href: "/reports/workload", label: "Workload Report", icon: PieChart, minRole: "user" },
       { href: "/ai-prompts", label: "HI Prompts", icon: Wand2, minRole: "manager" },
       { href: "/settings", label: "Settings", icon: Settings, minRole: "manager" },
       { href: "/supplier-assignments", label: "Supplier Assignments", icon: UserCheck, minRole: "user" },

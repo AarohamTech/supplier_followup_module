@@ -66,3 +66,27 @@ def my_tasks(
     # the phone app can show "From call with …" without another request.
     attach_source_calls(db, rows)
     return rows
+
+
+# ── "My Workload": the admin per-user workload report, for the caller ───────
+# The admin Workload Report (/api/reports/*) stays admin-only; this gives every
+# staff and employee login the same report for themselves only. The user comes
+# from the token — there is no user id parameter.
+@router.get("/workload")
+def my_workload(
+    user: User = Depends(get_current_internal_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    from .reports import _user_detail
+
+    return _user_detail(db, user.id)
+
+
+@router.get("/workload/export")
+def my_workload_export(
+    user: User = Depends(get_current_internal_user),
+    db: Session = Depends(get_db),
+):
+    from .reports import workload_user_export
+
+    return workload_user_export(user_id=user.id, db=db)
