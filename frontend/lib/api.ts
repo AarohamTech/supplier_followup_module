@@ -1408,6 +1408,9 @@ export const api = {
   // Employee "My Workload" — the admin per-user workload detail, for the caller.
   eportalWorkload: () => http<WorkloadUserDetail>("/api/eportal/workload"),
   eportalWorkloadExportUrl: () => "/api/eportal/workload/export",
+  // Staff "My Workload": the same per-user report, always for the logged-in user.
+  myWorkload: () => http<WorkloadUserDetail>("/api/me/workload"),
+  myWorkloadExportUrl: () => "/api/me/workload/export",
 
   // Employee "My Orders" — admin Orders shape, hard-scoped server-side.
   eportalOrders: (params: {

@@ -39,7 +39,7 @@ export default function WorkloadReportPage() {
   const [supQuery, setSupQuery] = useState("");
   const [custQuery, setCustQuery] = useState("");
 
-  const isAdmin = hasRole("admin");
+  const canView = hasRole("user"); // staff user, manager or admin
 
   const load = () => {
     setLoading(true);
@@ -52,9 +52,9 @@ export default function WorkloadReportPage() {
   };
 
   useEffect(() => {
-    if (isAdmin) load();
+    if (canView) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin]);
+  }, [canView]);
 
   const users = useMemo<WorkloadUserRow[]>(() => {
     const q = userQuery.trim().toLowerCase();
@@ -90,11 +90,11 @@ export default function WorkloadReportPage() {
   }, [data]);
   const busiestMax = Math.max(1, ...busiest.map((u) => u.tasks.open + u.pos.pending));
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="empty-state">
         <ShieldCheck className="mx-auto mb-2 h-6 w-6 text-brand-muted" />
-        You need the <strong>admin</strong> role to view the workload report.
+        You need a <strong>user</strong>, <strong>manager</strong> or <strong>admin</strong> role to view the workload report.
       </div>
     );
   }

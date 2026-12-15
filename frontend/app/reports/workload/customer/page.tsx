@@ -23,7 +23,7 @@ const SIGNALS = ["", "GREEN", "YELLOW", "RED", "BLACK"];
 export default function WorkloadCustomerDetailPage() {
   const router = useRouter();
   const { hasRole } = useAuth();
-  const isAdmin = hasRole("admin");
+  const canView = hasRole("user"); // staff user, manager or admin
 
   const [name, setName] = useState<string | null>(null);
   const [signal, setSignal] = useState("");
@@ -58,20 +58,20 @@ export default function WorkloadCustomerDetailPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin || name === null) return;
+    if (!canView || name === null) return;
     if (!name) {
       setError("No customer selected.");
       setLoading(false);
       return;
     }
     void load(name, signal);
-  }, [isAdmin, name, signal, load]);
+  }, [canView, name, signal, load]);
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="empty-state">
         <ShieldCheck className="mx-auto mb-2 h-6 w-6 text-brand-muted" />
-        You need the <strong>admin</strong> role to view this report.
+        You need a <strong>user</strong>, <strong>manager</strong> or <strong>admin</strong> role to view this report.
       </div>
     );
   }

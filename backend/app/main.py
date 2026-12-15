@@ -12,6 +12,7 @@ from .core.deps import (
     get_current_supplier,
     get_current_user,
     require_admin,
+    require_role,
     require_writer_for_writes,
 )
 from .core.logging import setup_logging
@@ -234,7 +235,9 @@ app.include_router(supplier_assignments.router, dependencies=_rbac)
 app.include_router(settings_router.router, dependencies=_rbac)
 
 # Admin-only workload reports (per-user / per-supplier / overall rollups).
-app.include_router(reports.router, dependencies=[Depends(require_admin)])
+# Workload Report (read-only): staff users, managers and admins. Viewers,
+# employee-portal and supplier logins stay out.
+app.include_router(reports.router, dependencies=[Depends(require_role("user"))])
 
 # AI assistant + insights: available to any logged-in *staff* user (incl. viewers).
 # Write/heavy actions inside add their own require_writer / require_manager.

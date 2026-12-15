@@ -28,10 +28,10 @@ export default function WorkloadSupplierDetailPage() {
   const [data, setData] = useState<WorkloadSupplierDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const isAdmin = hasRole("admin");
+  const canView = hasRole("user"); // staff user, manager or admin
 
   useEffect(() => {
-    if (!isAdmin || !Number.isFinite(supplierId)) return;
+    if (!canView || !Number.isFinite(supplierId)) return;
     let cancelled = false;
     api
       .workloadSupplierDetail(supplierId)
@@ -44,13 +44,13 @@ export default function WorkloadSupplierDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, supplierId]);
+  }, [canView, supplierId]);
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="empty-state">
         <ShieldCheck className="mx-auto mb-2 h-6 w-6 text-brand-muted" />
-        You need the <strong>admin</strong> role to view this report.
+        You need a <strong>user</strong>, <strong>manager</strong> or <strong>admin</strong> role to view this report.
       </div>
     );
   }

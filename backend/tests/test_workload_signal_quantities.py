@@ -154,7 +154,7 @@ class SignalQuantityTests(unittest.TestCase):
         self.assertEqual(len(d["pending_pos"]), 3)
         self.assertEqual(reports.workload_customer_signal_lines(name=CUST, signal="BLACK", db=self.db)["count"], 3)
 
-    def test_admin_only(self):
+    def test_staff_roles_only(self):
         from fastapi.testclient import TestClient
 
         from app.core.deps import get_current_user
@@ -162,14 +162,18 @@ class SignalQuantityTests(unittest.TestCase):
         from app.main import app
         staff = user_service.create_user(self.db, email="u@corp.com", password="x" * 8,
                                          role="manager", username="mgr")
+        viewer = user_service.create_user(self.db, email="v@corp.com", password="x" * 8,
+                                          role="viewer", username="vw")
         admin = user_service.create_user(self.db, email="a@corp.com", password="x" * 8,
                                          role="admin", username="adm")
         app.dependency_overrides[get_db] = lambda: self.db
         try:
             c = TestClient(app)
             url = f"/api/reports/workload/customer-detail/signal-lines?name={CUST}&signal=BLACK"
-            app.dependency_overrides[get_current_user] = lambda: staff
+            app.dependency_overrides[get_current_user] = lambda: viewer
             self.assertEqual(c.get(url).status_code, 403)
+            app.dependency_overrides[get_current_user] = lambda: staff
+            self.assertEqual(c.get(url).status_code, 200)
             app.dependency_overrides[get_current_user] = lambda: admin
             r = c.get(url)
             self.assertEqual(r.status_code, 200, r.text)
