@@ -22,6 +22,48 @@ export function canCancel(r: OrderLine, status: string): boolean {
   return status !== "PENDING" && status !== "CANCELLED";
 }
 
+/**
+ * Unsent cancel reasons, kept for this browser tab so a popup closed by mistake
+ * (a click outside it, or Back) loses nothing: reopening Cancel on the same
+ * line(s) or PO brings the typed reason back. Cleared once the request is sent.
+ */
+const DRAFT_PREFIX = "hc.cancelDraft:";
+
+export function loadCancelDraft(key: string): string {
+  try {
+    return sessionStorage.getItem(DRAFT_PREFIX + key) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveCancelDraft(key: string, remark: string): void {
+  try {
+    if (remark.trim()) sessionStorage.setItem(DRAFT_PREFIX + key, remark);
+    else sessionStorage.removeItem(DRAFT_PREFIX + key);
+  } catch {
+    /* storage unavailable: nothing to keep */
+  }
+}
+
+/** Shown inside a cancel popup after a click outside it: stay, or keep the
+ *  typed reason as a draft and go back. Nothing is sent either way. */
+export function LeaveCancelPrompt({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  const { t } = useT();
+  return (
+    <div role="alertdialog" className="mx-5 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+      <p className="font-semibold">{t("This cancel request is not sent yet.")}</p>
+      <p className="mt-0.5">{t("Save what you typed and go back? It comes back when you click Cancel on this line again.")}</p>
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" onClick={onStay} className="btn-outline text-xs">{t("Stay here")}</button>
+        <button type="button" onClick={onLeave} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90">
+          {t("Save & go back")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const BADGE = "inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ring-1 ring-inset";
 
 export function CancelStatusCell({
@@ -78,7 +120,9 @@ export function CancelRequestDialog({
   onDone: (result: CancelRequestResult) => void;
 }) {
   const { t } = useT();
-  const [remark, setRemark] = useState("");
+  const draftKey = "lines:" + lines.map((l) => l.procurement_record_id).sort((a, b) => a - b).join(",");
+  const [remark, setRemark] = useState(() => loadCancelDraft(draftKey));
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CancelRequestResult | null>(null);
@@ -92,6 +136,7 @@ export function CancelRequestDialog({
     setError(null);
     try {
       const res = await submit(lines.map((l) => l.procurement_record_id), remark.trim());
+      saveCancelDraft(draftKey, "");
       setResult(res);
       onDone(res);
     } catch (e) {
@@ -101,10 +146,21 @@ export function CancelRequestDialog({
     }
   }
 
-  const close = () => !busy && onClose();
+  // Back keeps the typed reason as a draft. A click outside the popup never
+  // closes it straight away: it asks first (nothing is sent either way).
+  const back = () => {
+    if (busy) return;
+    if (!result) saveCancelDraft(draftKey, remark);
+    onClose();
+  };
+  const outsideClick = () => {
+    if (busy) return;
+    if (result) onClose();
+    else setConfirmLeave(true);
+  };
 
   return (
-    <div className="modal-overlay fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={close}>
+    <div className="modal-overlay fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={outsideClick}>
       <div className="modal-panel bg-card rounded-lg shadow-xl w-full max-w-lg" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="border-b border-brand-border px-5 py-3 font-semibold text-sm">
           {result ? t("Cancellation requested") : t("Request cancellation")}
@@ -162,12 +218,16 @@ export function CancelRequestDialog({
           </div>
         )}
 
+        {confirmLeave && !result && (
+          <LeaveCancelPrompt onStay={() => setConfirmLeave(false)} onLeave={back} />
+        )}
+
         <div className="border-t border-brand-border px-5 py-3 flex items-center justify-end gap-2">
           {result ? (
             <button type="button" onClick={onClose} className="btn-outline text-xs">{t("Close")}</button>
           ) : (
             <>
-              <button type="button" disabled={busy} onClick={close} className="btn-outline text-xs">{t("Back")}</button>
+              <button type="button" disabled={busy} onClick={back} className="btn-outline text-xs">{t("Back")}</button>
               <button
                 type="button"
                 disabled={busy}

@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Ban, ChevronDown, ChevronRight, Loader2, SlidersHorizontal } from "@/components/icons";
 
+import { LeaveCancelPrompt, loadCancelDraft, saveCancelDraft } from "@/components/po/CancelLines";
 import { overdueDays } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { EmployeePo, EmployeePoMaterial, PoDetail, PoMessage } from "@/lib/types";
@@ -148,6 +149,15 @@ export default function PoExpandableTable({
   const [cancelOverride, setCancelOverride] = useState<Record<string, string>>({});
   const [confirmPo, setConfirmPo] = useState<EmployeePo | null>(null);
   const [cancelRemark, setCancelRemark] = useState("");
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const draftKeyOf = (p: EmployeePo) => "po:" + poKey(p);
+  // Back keeps the typed reason as a draft; a click outside asks first.
+  const backFromCancel = () => {
+    if (requesting || !confirmPo) return;
+    saveCancelDraft(draftKeyOf(confirmPo), cancelRemark);
+    setConfirmPo(null);
+    setConfirmLeave(false);
+  };
   const [requesting, setRequesting] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
@@ -204,6 +214,7 @@ export default function PoExpandableTable({
     setCancelError(null);
     try {
       await requestCancel(confirmPo, cancelRemark.trim());
+      saveCancelDraft(draftKeyOf(confirmPo), "");
       setCancelOverride((cur) => ({ ...cur, [poKey(confirmPo)]: "PENDING" }));
       setConfirmPo(null);
       setCancelRemark("");
@@ -332,7 +343,7 @@ export default function PoExpandableTable({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => { setConfirmPo(p); setCancelRemark(""); setCancelError(null); }}
+                          onClick={() => { setConfirmPo(p); setCancelRemark(loadCancelDraft(draftKeyOf(p))); setCancelError(null); setConfirmLeave(false); }}
                           className="inline-flex items-center gap-1 rounded-md border border-brand-border px-2 py-1 text-[11px] font-medium text-signal-red hover:bg-red-50"
                         >
                           <Ban size={12} /> {t("Request cancel")}
@@ -406,7 +417,7 @@ export default function PoExpandableTable({
       </div>
 
       {confirmPo && (
-        <div className="modal-overlay fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={() => !requesting && setConfirmPo(null)}>
+        <div className="modal-overlay fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={() => !requesting && setConfirmLeave(true)}>
           <div className="modal-panel bg-card rounded-lg shadow-xl w-full max-w-sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <div className="border-b border-brand-border px-5 py-3 font-semibold text-sm">{t("Request PO cancellation")}</div>
             <div className="px-5 py-4 space-y-2 text-sm">
@@ -431,8 +442,11 @@ export default function PoExpandableTable({
               </label>
               {cancelError && <p className="text-xs text-signal-red">{cancelError}</p>}
             </div>
+            {confirmLeave && (
+              <LeaveCancelPrompt onStay={() => setConfirmLeave(false)} onLeave={backFromCancel} />
+            )}
             <div className="border-t border-brand-border px-5 py-3 flex items-center justify-end gap-2">
-              <button type="button" disabled={requesting} onClick={() => setConfirmPo(null)} className="btn-outline text-xs">{t("Cancel")}</button>
+              <button type="button" disabled={requesting} onClick={backFromCancel} className="btn-outline text-xs">{t("Back")}</button>
               <button
                 type="button"
                 disabled={requesting}
