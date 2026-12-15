@@ -10,12 +10,13 @@ import PageHeader from "@/components/layout/PageHeader";
 import Pager from "@/components/ui/Pager";
 
 const SIZE = 50;
-const ALL_ROLES: Role[] = ["viewer", "user", "manager", "admin"];
+const ALL_ROLES: Role[] = ["viewer", "user", "account", "manager", "admin"];
 
 const ROLE_BADGE: Record<Role, string> = {
   admin: "bg-red-50 text-signal-red",
   manager: "bg-amber-50 text-amber-700",
   user: "bg-blue-50 text-blue-700",
+  account: "bg-blue-50 text-blue-700",
   viewer: "bg-subtle text-brand-muted",
 };
 

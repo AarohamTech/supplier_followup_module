@@ -1178,7 +1178,7 @@ export interface CustomerMailMetaOptions {
 }
 
 // ─── Auth / Users ───────────────────────────────────────────────────────────
-export type Role = "admin" | "manager" | "user" | "viewer";
+export type Role = "admin" | "manager" | "user" | "account" | "viewer";
 
 export interface AuthUser {
   id: number;

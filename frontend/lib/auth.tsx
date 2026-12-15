@@ -12,7 +12,8 @@ import type { AuthUser, CompanyBrief, Role } from "./types";
 import { api } from "./api";
 import { getToken, setToken } from "./auth-token";
 
-const ROLE_RANK: Record<Role, number> = { viewer: 1, user: 2, manager: 3, admin: 4 };
+// "account" has exactly the same rank (and so the same access) as "user".
+const ROLE_RANK: Record<Role, number> = { viewer: 1, user: 2, account: 2, manager: 3, admin: 4 };
 
 export function roleAtLeast(role: Role | "supplier" | "employee" | undefined | null, minimum: Role): boolean {
   if (!role) return false;

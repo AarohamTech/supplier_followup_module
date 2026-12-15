@@ -15,6 +15,7 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Administrator",
   manager: "Manager",
   user: "User",
+  account: "Account",
   viewer: "Viewer",
 };
 
