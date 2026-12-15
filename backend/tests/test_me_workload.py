@@ -51,8 +51,11 @@ class MeWorkloadTests(unittest.TestCase):
 
     def test_full_report_for_staff_not_employee_or_supplier(self):
         self.assertEqual(self._get("/api/reports/workload", "alice@example.com").status_code, 200)
+        # A user may open only their own detail, never another employee's.
         self.assertEqual(
-            self._get(f"/api/reports/workload/users/{self.bob.id}", "alice@example.com").status_code, 200)
+            self._get(f"/api/reports/workload/users/{self.alice.id}", "alice@example.com").status_code, 200)
+        self.assertEqual(
+            self._get(f"/api/reports/workload/users/{self.bob.id}", "alice@example.com").status_code, 403)
         self.assertEqual(self._get("/api/reports/workload", username="DESK1").status_code, 403)
         self.assertEqual(self._get("/api/reports/workload", "shivam@supplier.com").status_code, 403)
 

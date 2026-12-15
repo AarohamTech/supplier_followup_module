@@ -19,13 +19,15 @@ from __future__ import annotations
 
 import io
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, true
 from sqlalchemy.orm import Session
 
+from ..core.deps import get_current_user
+from ..core.roles import Role, role_at_least
 from ..database import get_db
 from ..models.asn import Asn, AsnItem
 from ..models.communication_message import CommunicationMessage
@@ -34,8 +36,73 @@ from ..models.procurement import ProcurementRecord
 from ..models.supplier import SupplierMaster
 from ..models.user import User
 from ..services.po_open_lines import open_line_clause
+from ..services.staff_scope import StaffScope
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+
+# ── Who sees what ────────────────────────────────────────────────────────────
+# Managers and admins see the whole company (unchanged). A `user` (and the
+# same-rank `account`) sees ONLY their own workload (client 2026-12-15:
+# "Vijay should see only Vijay's workload data"):
+#   * POs    — lines they own (owner_emp_code == their emp code)
+#   * tasks  — tasks assigned to them
+#   * suppliers / customers / mail / ASNs — follow from those POs and tasks
+#   * users  — only themselves
+# The scope is `None` for managers/admins (no filter). Endpoints take it as a
+# dependency; direct Python calls (me_tasks, tests) get None.
+def own_workload_scope(db: Session, user: User) -> Optional[StaffScope]:
+    if role_at_least(user.role, Role.MANAGER):
+        return None
+    R, T = ProcurementRecord, CommunicationTask
+    emp_code = (user.emp_code or "").strip() or None
+    rows = db.execute(
+        select(R.supplier_name, R.supplier_po_no).where(R.owner_emp_code == emp_code).distinct()
+    ).all() if emp_code else []
+    task_names = db.scalars(
+        select(T.supplier_name).where(T.assigned_to_user_id == user.id).distinct()
+    ).all()
+
+    def norm(n: Optional[str]) -> str:
+        return (n or "").strip().upper()
+
+    return StaffScope(
+        user_id=user.id, emp_code=emp_code,
+        assigned_supplier_ids=frozenset(), assigned_names=frozenset(),
+        pairs=frozenset((norm(n), po) for n, po in rows if norm(n) and po),
+        supplier_names=frozenset({norm(n) for n, _ in rows if norm(n)}
+                                 | {norm(n) for n in task_names if norm(n)}),
+    )
+
+
+def get_workload_scope(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Optional[StaffScope]:
+    return own_workload_scope(db, user)
+
+
+WorkloadScopeDep = Annotated[Optional[StaffScope], Depends(get_workload_scope)]
+
+
+def _po_scope(scope: Optional[StaffScope]) -> Any:
+    return true() if scope is None else scope.record_clause(ProcurementRecord)
+
+
+def _task_scope(scope: Optional[StaffScope]) -> Any:
+    return true() if scope is None else CommunicationTask.assigned_to_user_id == scope.user_id
+
+
+def _mail_scope(scope: Optional[StaffScope]) -> Any:
+    M = CommunicationMessage
+    return true() if scope is None else scope.pair_clause(M.supplier_name, M.supplier_po_no)
+
+
+def _asn_scope(scope: Optional[StaffScope]) -> Any:
+    return true() if scope is None else scope.pair_clause(Asn.supplier_name, Asn.supplier_po_no)
+
+
+def _deny_other() -> HTTPException:
+    return HTTPException(403, "You can only see your own workload.")
 
 # Mirrors procurement_breakdown_service: a PO line is "pending" until its
 # ERP status says it left the building.
@@ -160,13 +227,19 @@ _EMPTY_TASK = {"total": 0, "open": 0, "overdue": 0, "done": 0, "due_today": 0,
 
 
 @router.get("/workload")
-def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
+def workload_report(
+    db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> dict[str, Any]:
     R, T, M, A = ProcurementRecord, CommunicationTask, CommunicationMessage, Asn
+    po_c, task_c, mail_c, asn_c = (
+        _po_scope(scope), _task_scope(scope), _mail_scope(scope), _asn_scope(scope)
+    )
 
     # ── per-user ────────────────────────────────────────────────────────────
+    user_filter = (User.id == scope.user_id) if scope is not None else true()
     users = list(
         db.scalars(
-            select(User).where(User.is_active.is_(True), User.supplier_id.is_(None))
+            select(User).where(User.is_active.is_(True), User.supplier_id.is_(None), user_filter)
             .order_by(User.full_name.nullslast(), User.username)
         ).all()
     )
@@ -174,7 +247,7 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
         (code or ""): row
         for code, *row in db.execute(
             select(R.owner_emp_code, *_po_measures())
-            .where(R.owner_emp_code.is_not(None))
+            .where(R.owner_emp_code.is_not(None), po_c)
             .group_by(R.owner_emp_code)
         ).all()
     }
@@ -182,7 +255,7 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
         uid: row
         for uid, *row in db.execute(
             select(T.assigned_to_user_id, *_task_measures())
-            .where(T.assigned_to_user_id.is_not(None))
+            .where(T.assigned_to_user_id.is_not(None), task_c)
             .group_by(T.assigned_to_user_id)
         ).all()
     }
@@ -208,12 +281,12 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
 
     po_by_sup = _by_name(
         select(R.supplier_name, *_po_measures())
-        .where(R.supplier_name.is_not(None))
+        .where(R.supplier_name.is_not(None), po_c)
         .group_by(R.supplier_name)
     )
     task_by_sup = _by_name(
         select(T.supplier_name, *_task_measures())
-        .where(T.supplier_name.is_not(None))
+        .where(T.supplier_name.is_not(None), task_c)
         .group_by(T.supplier_name)
     )
     mail_by_sup = _by_name(
@@ -227,7 +300,7 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
                 else_=0,
             )),
         )
-        .where(M.supplier_name.is_not(None))
+        .where(M.supplier_name.is_not(None), mail_c)
         .group_by(M.supplier_name)
     )
     asn_by_sup = _by_name(
@@ -239,7 +312,7 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
             )),
             func.sum(case((func.upper(A.status) == "DELIVERED", 1), else_=0)),
         )
-        .where(A.supplier_name.is_not(None))
+        .where(A.supplier_name.is_not(None), asn_c)
         .group_by(A.supplier_name)
     )
 
@@ -249,6 +322,9 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
         .order_by(SupplierMaster.supplier_name)
     ).all():
         key = (s.supplier_name or "").upper()
+        # A user's list holds only suppliers they have POs or tasks with.
+        if scope is not None and key not in po_by_sup and key not in task_by_sup:
+            continue
         po = po_by_sup.get(key)
         tk = task_by_sup.get(key)
         ml = mail_by_sup.get(key)
@@ -290,13 +366,13 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
                 R.customer_name,
                 func.count(func.distinct(R.supplier_name)),
                 func.count(R.id),
-            ).where(*_has_customer, open_line_clause(R)).group_by(R.customer_name)
+            ).where(*_has_customer, open_line_clause(R), po_c).group_by(R.customer_name)
         ).all()
     }
     customer_rows = []
     for name, *po in db.execute(
         select(R.customer_name, *_po_measures())
-        .where(*_has_customer)
+        .where(*_has_customer, po_c)
         .group_by(R.customer_name)
     ).all():
         po_d = _po_dict(po)
@@ -318,27 +394,28 @@ def workload_report(db: Session = Depends(get_db)) -> dict[str, Any]:
     )
 
     # ── overall ─────────────────────────────────────────────────────────────
-    po_all = db.execute(select(*_po_measures())).one()
-    task_all = db.execute(select(*_task_measures())).one()
+    po_all = db.execute(select(*_po_measures()).where(po_c)).one()
+    task_all = db.execute(select(*_task_measures()).where(task_c)).one()
     overall = {
         "pos": _po_dict(po_all),
         "tasks": _task_dict(task_all),
         "suppliers_active": len(supplier_rows),
         "customers_active": len(customer_rows),
         "internal_users": len(user_rows),
-        "unassigned_open_tasks": _one(db.scalar(
+        # Unassigned tasks belong to nobody, so they are never a user's own.
+        "unassigned_open_tasks": 0 if scope is not None else _one(db.scalar(
             select(func.count(T.id)).where(
                 T.status != "DONE", T.assigned_to_user_id.is_(None)
             )
         )),
         "unread_inbound": _one(db.scalar(
             select(func.count(M.id)).where(
-                M.direction == "INCOMING", M.read_at.is_(None)
+                M.direction == "INCOMING", M.read_at.is_(None), mail_c
             )
         )),
         "asns_in_transit": _one(db.scalar(
             select(func.count(A.id)).where(
-                func.upper(A.status).notin_(_ASN_CLOSED + ("DRAFT",))
+                func.upper(A.status).notin_(_ASN_CLOSED + ("DRAFT",)), asn_c
             )
         )),
         "generated_at": datetime.utcnow(),
@@ -541,14 +618,18 @@ def _user_detail(db: Session, user_id: int) -> dict[str, Any]:
     }
 
 
-def _supplier_detail(db: Session, supplier_id: int) -> dict[str, Any]:
+def _supplier_detail(
+    db: Session, supplier_id: int, scope: Optional[StaffScope] = None
+) -> dict[str, Any]:
     s = db.get(SupplierMaster, supplier_id)
     if s is None:
         raise HTTPException(404, "Supplier not found")
+    if scope is not None and not scope.allows_supplier(s.supplier_name):
+        raise _deny_other()
     R, T, M, A = ProcurementRecord, CommunicationTask, CommunicationMessage, Asn
     key = (s.supplier_name or "").upper()
-    po_clause = func.upper(R.supplier_name) == key
-    task_clause = func.upper(T.supplier_name) == key
+    po_clause = (func.upper(R.supplier_name) == key) & _po_scope(scope)
+    task_clause = (func.upper(T.supplier_name) == key) & _task_scope(scope)
 
     po_row = db.execute(select(*_po_measures()).where(po_clause)).one()
     task_row = db.execute(select(*_task_measures()).where(task_clause)).one()
@@ -562,11 +643,11 @@ def _supplier_detail(db: Session, supplier_id: int) -> dict[str, Any]:
                 (M.direction == "INCOMING", case((M.read_at.is_(None), 1), else_=0)),
                 else_=0,
             )),
-        ).where(func.upper(M.supplier_name) == key)
+        ).where(func.upper(M.supplier_name) == key, _mail_scope(scope))
     ).one()
     incoming, outgoing = _one(ml[0]), _one(ml[1])
     asns = db.scalars(
-        select(A).where(func.upper(A.supplier_name) == key)
+        select(A).where(func.upper(A.supplier_name) == key, _asn_scope(scope))
         .order_by(A.created_at.desc()).limit(_ROW_CAP)
     ).all()
     return {
@@ -607,12 +688,15 @@ def _supplier_detail(db: Session, supplier_id: int) -> dict[str, Any]:
     }
 
 
-def _customer_detail(db: Session, name: str, signal: str | None = None) -> dict[str, Any]:
+def _customer_detail(
+    db: Session, name: str, signal: str | None = None, scope: Optional[StaffScope] = None
+) -> dict[str, Any]:
     """Per-customer drill-down: signal rollup + the actual PO lines (optionally
-    narrowed to one signal — 'clicking the red count shows the red POs')."""
+    narrowed to one signal — 'clicking the red count shows the red POs').
+    A scoped user sees only their own lines (none → 404)."""
     key = (name or "").strip().upper()
     R = ProcurementRecord
-    clause = func.upper(R.customer_name) == key
+    clause = (func.upper(R.customer_name) == key) & _po_scope(scope)
     if not key or not db.scalar(select(func.count(R.id)).where(clause)):
         raise HTTPException(404, "Customer not found")
     po_row = db.execute(select(*_po_measures()).where(clause)).one()
@@ -634,7 +718,9 @@ def _customer_detail(db: Session, name: str, signal: str | None = None) -> dict[
     }
 
 
-def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any]:
+def _signal_quantity_lines(
+    db: Session, name: str, signal: str, scope: Optional[StaffScope] = None
+) -> dict[str, Any]:
     """Customer + signal drill-down with quantities ("click the BLACK count →
     every BLACK line with buyer, supplier, PO and PO / GRN / invoiced / leftover
     quantities").
@@ -650,10 +736,11 @@ def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any
     if not key or not sig:
         raise HTTPException(422, "name and signal are required")
     R = ProcurementRecord
+    own = _po_scope(scope)
     clause = (func.upper(R.customer_name) == key) & _pending_line_clause(R) & (
         func.upper(func.coalesce(R.signal, "")) == sig
-    )
-    if not db.scalar(select(func.count(R.id)).where(func.upper(R.customer_name) == key)):
+    ) & own
+    if not db.scalar(select(func.count(R.id)).where(func.upper(R.customer_name) == key, own)):
         raise HTTPException(404, "Customer not found")
     recs = db.scalars(select(R).where(clause)).all()
 
@@ -715,26 +802,38 @@ def _signal_quantity_lines(db: Session, name: str, signal: str) -> dict[str, Any
 
 @router.get("/workload/customer-detail/signal-lines")
 def workload_customer_signal_lines(
-    name: str, signal: str = "BLACK", db: Session = Depends(get_db)
+    name: str, signal: str = "BLACK", db: Session = Depends(get_db),
+    scope: WorkloadScopeDep = None,
 ) -> dict[str, Any]:
-    return _signal_quantity_lines(db, name, signal)
+    return _signal_quantity_lines(db, name, signal, scope)
+
+
+def _check_own_user(scope: Optional[StaffScope], user_id: int) -> None:
+    if scope is not None and user_id != scope.user_id:
+        raise _deny_other()
 
 
 @router.get("/workload/users/{user_id}")
-def workload_user_detail(user_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def workload_user_detail(
+    user_id: int, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> dict[str, Any]:
+    _check_own_user(scope, user_id)
     return _user_detail(db, user_id)
 
 
 @router.get("/workload/customer-detail")
 def workload_customer_detail(
-    name: str, signal: Optional[str] = None, db: Session = Depends(get_db)
+    name: str, signal: Optional[str] = None, db: Session = Depends(get_db),
+    scope: WorkloadScopeDep = None,
 ) -> dict[str, Any]:
-    return _customer_detail(db, name, signal)
+    return _customer_detail(db, name, signal, scope)
 
 
 @router.get("/workload/suppliers/{supplier_id}")
-def workload_supplier_detail(supplier_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _supplier_detail(db, supplier_id)
+def workload_supplier_detail(
+    supplier_id: int, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> dict[str, Any]:
+    return _supplier_detail(db, supplier_id, scope)
 
 
 # ── Excel exports ────────────────────────────────────────────────────────────
@@ -893,10 +992,12 @@ def _open_task_sheet_rows(rows: list[dict[str, Any]]) -> list[list[Any]]:
 
 
 @router.get("/workload/export")
-def workload_export(db: Session = Depends(get_db)) -> StreamingResponse:
+def workload_export(
+    db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> StreamingResponse:
     from openpyxl import Workbook
 
-    data = workload_report(db=db)
+    data = workload_report(db=db, scope=scope)
     wb = Workbook()
 
     o = data["overall"]
@@ -987,7 +1088,10 @@ def _entity_workbook(detail: dict[str, Any], summary_rows: list[list[Any]]) -> b
 
 
 @router.get("/workload/users/{user_id}/export")
-def workload_user_export(user_id: int, db: Session = Depends(get_db)) -> StreamingResponse:
+def workload_user_export(
+    user_id: int, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> StreamingResponse:
+    _check_own_user(scope, user_id)
     d = _user_detail(db, user_id)
     u, p, t = d["user"], d["pos"], d["tasks"]
     rows = [
@@ -1007,11 +1111,12 @@ def workload_user_export(user_id: int, db: Session = Depends(get_db)) -> Streami
 
 @router.get("/workload/customer-detail/export")
 def workload_customer_export(
-    name: str, signal: Optional[str] = None, db: Session = Depends(get_db)
+    name: str, signal: Optional[str] = None, db: Session = Depends(get_db),
+    scope: WorkloadScopeDep = None,
 ) -> StreamingResponse:
     from openpyxl import Workbook
 
-    d = _customer_detail(db, name, signal)
+    d = _customer_detail(db, name, signal, scope)
     p = d["pos"]
     wb = Workbook()
     _add_sheet(wb, "Summary", ["Metric", "Value"], [
@@ -1024,7 +1129,7 @@ def workload_customer_export(
     _add_sheet(wb, "PO Lines", _CUSTOMER_PO_HEADERS,
                _customer_po_sheet_rows(d["pending_pos"]))
     if d["signal_filter"]:
-        q = _signal_quantity_lines(db, name, d["signal_filter"])
+        q = _signal_quantity_lines(db, name, d["signal_filter"], scope)
         _add_sheet(
             wb, f'{d["signal_filter"].title()} Quantities',
             ["Customer", "Buyer", "Buyer Code", "Supplier", "PO No.", "Material", "UOM",
@@ -1041,8 +1146,10 @@ def workload_customer_export(
 
 
 @router.get("/workload/suppliers/{supplier_id}/export")
-def workload_supplier_export(supplier_id: int, db: Session = Depends(get_db)) -> StreamingResponse:
-    d = _supplier_detail(db, supplier_id)
+def workload_supplier_export(
+    supplier_id: int, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> StreamingResponse:
+    d = _supplier_detail(db, supplier_id, scope)
     s, p, t, m = d["supplier"], d["pos"], d["tasks"], d["mails"]
     rows = [
         ["Supplier", s["supplier_name"]], ["Generated", datetime.utcnow()],

@@ -88,7 +88,7 @@ const groups: { label: string; items: NavItem[] }[] = [
   {
     label: "Administration",
     items: [
-      { href: "/reports/workload", label: "Workload Report", icon: PieChart, minRole: "user" },
+      { href: "/reports/workload", label: "Workload Report", icon: PieChart, minRole: "manager" },
       { href: "/ai-prompts", label: "HI Prompts", icon: Wand2, minRole: "manager" },
       { href: "/settings", label: "Settings", icon: Settings, minRole: "manager" },
       { href: "/supplier-assignments", label: "Supplier Assignments", icon: UserCheck, minRole: "user" },
