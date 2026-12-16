@@ -55,6 +55,7 @@ from .routers import (
     bridge,
     bridge_calls,
     calls,
+    me_calls,
     me_tasks,
     settings as settings_router,
 )
@@ -192,9 +193,11 @@ app.include_router(bridge.router)
 # Call Recording Sync pushes each recorded call here (own shared secret,
 # CALLSYNC_WEBHOOK_SECRET; fails closed when unset).
 app.include_router(bridge_calls.router)
-# The caller's own tasks for other apps that use H-Connect logins (staff and
-# employee accounts; the user comes only from the bearer token, read-only).
+# The phone app (callsync) and other apps that use H-Connect logins: the
+# caller's own tasks, badge summary and recorded calls (staff and employee
+# accounts; the user comes only from the bearer token).
 app.include_router(me_tasks.router)
+app.include_router(me_calls.router)
 # Recorded calls for the Calls page: staff and employee logins (own calls only,
 # managers/admins all); suppliers refused. Read-only.
 app.include_router(calls.router)

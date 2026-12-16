@@ -180,7 +180,8 @@ def _due_at(d: date) -> datetime:
     return datetime.combine(d, time(23, 59)) - _IST
 
 
-def _find_po(db: Session, user: User, typed: str) -> ProcurementRecord:
+def _find_po(db: Session, user: User, typed: str, *,
+             blank_hint: str = "or leave it empty for a personal task") -> ProcurementRecord:
     """The PO line the user typed (supplier PO number or short ref, a leading
     '#' allowed). Employees may only use their own POs."""
     key = typed.strip().lstrip("#").strip()
@@ -194,8 +195,7 @@ def _find_po(db: Session, user: User, typed: str) -> ProcurementRecord:
     if rec is None:
         raise HTTPException(
             422,
-            f"PO {typed} was not found among your POs. Check the number, "
-            "or leave it empty for a personal task.",
+            f"PO {typed} was not found among your POs. Check the number, {blank_hint}.",
         )
     return rec
 
