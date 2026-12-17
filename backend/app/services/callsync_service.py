@@ -12,6 +12,13 @@ contract is HCONNECT_HANDOFF.md §3. The rules that matter:
   while the task is still TODO and nobody has edited those four fields (they
   still equal what callsync sent last time, kept in `bridge_calls.tasks_json`).
 * A task missing from a later push is never deleted.
+* Linking (HELI-style hints from the AI): a task whose `assignee_hint` names
+  exactly one H-Connect user goes to that person on creation, with the call's
+  owner as a watcher; otherwise the owner keeps it. `po_hint` / `supplier_hint`
+  fill a task's PO and supplier while nobody has set them. The call itself gets
+  the first PO found, unless a person already linked (or unlinked) one.
+* Speaker turns, title, summary points and decisions are stored as sent and
+  replaced by a resend, like the summary.
 
 The caller commits: the call and all its tasks land in one transaction.
 """
@@ -20,11 +27,14 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models.bridge_call import BridgeCall
 from ..models.communication_task import CommunicationTask
+from ..models.procurement import ProcurementRecord
+from ..models.supplier import SupplierMaster as Supplier
+from ..models.user import User
 from ..schemas.callsync import BridgeCallIn, CallTaskIn
 from . import bridge_service
 from . import task_collaboration_service as collab
@@ -84,6 +94,80 @@ def _untouched(task: CommunicationTask, sent: dict[str, Any] | None) -> bool:
     return all(getattr(task, f) == sent[f] for f in _REFRESHABLE)
 
 
+def match_user(db: Session, hint: str, owner_id: int | None) -> tuple[int, str] | None:
+    """The one active staff/employee account a spoken name refers to, or None.
+
+    Tried in order: full name or username, then first name alone. Only a
+    single match counts: "Prasad" with two Prasads stays with the owner rather
+    than guess. Limited to the owner's company when the owner has one.
+    """
+    key = " ".join((hint or "").split()).casefold()
+    if not key:
+        return None
+    stmt = select(User).where(User.is_active.is_(True), User.supplier_id.is_(None))
+    owner = db.get(User, owner_id) if owner_id else None
+    if owner is not None and owner.company_id is not None:
+        stmt = stmt.where(or_(User.company_id == owner.company_id, User.company_id.is_(None)))
+    users = list(db.scalars(stmt))
+
+    def full(u: User) -> str:
+        return " ".join((u.full_name or "").split()).casefold()
+
+    exact = [u for u in users if key in (full(u), (u.username or "").casefold())]
+    if not exact and " " not in key:
+        exact = [u for u in users if full(u).split(" ")[:1] == [key]]
+    if len(exact) != 1:
+        return None
+    return exact[0].id, bridge_service.assign.display_name(exact[0])
+
+
+def match_po(db: Session, hint: str) -> ProcurementRecord | None:
+    """The PO line a spoken PO number refers to (supplier PO no. or short ref)."""
+    key = (hint or "").strip().lstrip("#").strip().upper()
+    if not key:
+        return None
+    R = ProcurementRecord
+    return db.scalars(
+        select(R)
+        .where(or_(func.upper(R.supplier_po_no) == key, func.upper(R.po_short_ref) == key))
+        .order_by(R.id)
+        .limit(1)
+    ).first()
+
+
+def match_supplier(db: Session, hint: str) -> str | None:
+    """The supplier a spoken name refers to: the exact name, else the only
+    supplier whose name contains it (4+ letters, so "a" matches nothing)."""
+    key = " ".join((hint or "").split())
+    if not key:
+        return None
+    name = func.lower(Supplier.supplier_name)
+    exact = db.scalars(select(Supplier.supplier_name).where(name == key.lower())).first()
+    if exact:
+        return exact
+    if len(key) < 4:
+        return None
+    like = "%" + key.lower().replace("\\", "").replace("%", "").replace("_", "") + "%"
+    found = list(db.scalars(select(Supplier.supplier_name).where(name.like(like)).limit(2)))
+    return found[0] if len(found) == 1 else None
+
+
+def _link_task_po(db: Session, task: CommunicationTask, task_in: CallTaskIn) -> ProcurementRecord | None:
+    """Fill the task's PO / supplier from the AI's hints while nobody has set them."""
+    if task.supplier_po_no or task.supplier_name:
+        return None
+    rec = match_po(db, task_in.po_hint)
+    if rec is not None:
+        task.supplier_po_no = rec.supplier_po_no
+        task.supplier_name = rec.supplier_name
+        task.procurement_record_id = rec.id
+        return rec
+    supplier = match_supplier(db, task_in.supplier_hint)
+    if supplier:
+        task.supplier_name = supplier
+    return None
+
+
 def find_call(db: Session, external_ref: str) -> BridgeCall | None:
     return db.scalars(
         select(BridgeCall).where(
@@ -134,7 +218,10 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
     call.started_at = _utc_naive(c.started_at)
     call.duration_sec = c.duration_sec
     call.received_at = _utc_naive(c.received_at)
+    call.title = payload.title or None
     call.summary = payload.summary or None
+    call.summary_points = list(payload.summary_points) or None
+    call.decisions = list(payload.decisions) or None
     call.contact_mood = payload.contact_mood
     call.complaint = payload.complaint
     call.escalation_risk = payload.escalation_risk
@@ -144,6 +231,7 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
     call.transcript_language = t.language if t else None
     call.transcript_text = (t.text or None) if t else None
     call.transcript_truncated = bool(t and t.truncated)
+    call.transcript_turns = [x.model_dump(mode="json") for x in t.turns] if t and t.turns else None
     call.generated_by = payload.generated_by
     # Merge, never drop: a task left out of this push keeps its last-sent entry.
     merged = dict(previous)
@@ -153,6 +241,7 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
     db.flush()  # call.id for the tasks below
 
     out_tasks: list[dict[str, Any]] = []
+    found_po: ProcurementRecord | None = None
     for task_in in payload.tasks:
         fields = _task_fields(task_in)
         task = bridge_service.find_external_task(
@@ -160,6 +249,9 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
         )
         task_created = task is None
         if task_created:
+            # The call may name someone else as the doer ("Prasad will check").
+            doer = match_user(db, task_in.assignee_hint, assignee_id)
+            doer_id, doer_name = doer if doer else (assignee_id, assignee_name)
             task = CommunicationTask(
                 external_system=SYSTEM,
                 external_ref=task_in.external_ref,
@@ -167,11 +259,12 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
                 status="TODO",
                 progress_percent=0,
                 assigned_by=ASSIGNED_BY,
-                assigned_to_user_id=assignee_id,
-                assigned_to=assignee_name,
-                assigned_at=datetime.utcnow() if assignee_id else None,
+                assigned_to_user_id=doer_id,
+                assigned_to=doer_name,
+                assigned_at=datetime.utcnow() if doer_id else None,
                 supplier_name=None,
-                watchers=[],
+                # The owner keeps sight of a task the call handed to someone else.
+                watchers=[assignee_name] if doer and assignee_name and doer_id != assignee_id else [],
                 **fields,
             )
             task.signal = bridge_service._signal_for(task.priority)
@@ -187,6 +280,10 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
                 task.assigned_to_user_id = assignee_id
                 task.assigned_to = assignee_name
                 task.assigned_at = datetime.utcnow()
+
+        rec = _link_task_po(db, task, task_in)
+        if rec is not None and found_po is None:
+            found_po = rec
 
         # AI provenance is callsync's to keep current.
         task.bridge_call_id = call.id
@@ -207,12 +304,29 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
             {"external_ref": task_in.external_ref, "task_id": task.id, "created": task_created}
         )
 
+    _link_call_po(db, call, payload, found_po)
+
     return {
         "call_id": call.id,
         "created": created,
         "tasks": out_tasks,
         "unmapped_owner": unmapped,
     }
+
+
+def _link_call_po(db: Session, call: BridgeCall, payload: BridgeCallIn,
+                  found_po: ProcurementRecord | None) -> None:
+    """Link the call to the PO it was about, unless a person already decided
+    (linked one, or cleared it: `po_linked_by_user_id` is then set)."""
+    if call.po_number or call.po_linked_by_user_id is not None:
+        return
+    rec = match_po(db, payload.po_hint) or found_po
+    if rec is not None:
+        call.po_number = rec.supplier_po_no
+        call.supplier_name = rec.supplier_name
+        call.po_linked_at = datetime.utcnow()
+    elif not call.supplier_name:
+        call.supplier_name = match_supplier(db, payload.supplier_hint)
 
 
 def source_call_info(call: BridgeCall) -> dict[str, Any]:
@@ -224,6 +338,7 @@ def source_call_info(call: BridgeCall) -> dict[str, Any]:
         "phone_number": call.phone_number,
         # Aware, so it serialises with "Z" (stored naive UTC).
         "started_at": call.started_at.replace(tzinfo=timezone.utc) if call.started_at else None,
+        "title": call.title,
         "summary": call.summary,
         "contact_mood": call.contact_mood,
         "complaint": bool(call.complaint),

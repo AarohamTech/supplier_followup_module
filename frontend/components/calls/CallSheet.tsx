@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { CallDetail, CallTask } from "@/lib/types";
+import type { CallDetail, CallTask, CallTurn } from "@/lib/types";
 
 import { MOOD, RISK, STATUS_CHIP, callTitle, duration, when } from "./shared";
 
@@ -19,9 +19,10 @@ const TREND: Record<string, string> = {
 };
 
 /**
- * Right-hand sheet with everything about one call: summary, mood, sentiment,
- * the tasks it produced (live status from the task board) and the Marathi
- * transcript. Closes on Esc, the backdrop or the ✕.
+ * Right-hand sheet with everything about one call: the HELI-style summary
+ * (title, key points, decisions), mood, sentiment, the tasks it produced (live
+ * status from the task board) and the transcript — as a chat by speaker, in
+ * English or Marathi, when callsync split it. Closes on Esc, the backdrop or ✕.
  */
 export default function CallSheet({
   callId,
@@ -124,15 +125,43 @@ export default function CallSheet({
               </div>
 
               <Section title={t("Summary")}>
-                <p className="text-sm leading-relaxed text-brand-dark">
-                  {call.summary || <span className="text-brand-muted">{t("No speech in this call.")}</span>}
-                </p>
+                {call.title && <p className="mb-1.5 text-sm font-semibold text-brand-dark">{call.title}</p>}
+                {call.summary_points && call.summary_points.length > 0 ? (
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-brand-dark">
+                    {call.summary_points.map((p, i) => (
+                      <li key={i}>{p}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm leading-relaxed text-brand-dark">
+                    {call.summary || <span className="text-brand-muted">{t("No speech in this call.")}</span>}
+                  </p>
+                )}
+                {(call.po_number || call.supplier_name) && (
+                  <p className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                    {call.po_number && <span className="chip !cursor-default">{t("PO {po}", { po: call.po_number })}</span>}
+                    {call.supplier_name && <span className="chip !cursor-default">{call.supplier_name}</span>}
+                  </p>
+                )}
                 {call.mood_reason && (
                   <p className="mt-2 text-xs leading-relaxed text-brand-muted">
                     <span className="font-medium text-brand-dark">{t("Mood")}:</span> {call.mood_reason}
                   </p>
                 )}
               </Section>
+
+              {call.decisions && call.decisions.length > 0 && (
+                <Section title={t("Decisions")} count={call.decisions.length}>
+                  <ul className="space-y-1 rounded-lg border border-brand-border bg-card p-3 text-sm leading-relaxed text-brand-dark">
+                    {call.decisions.map((d, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-signal-green" />
+                        <span>{d}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+              )}
 
               {call.sentiment && call.sentiment.score != null && (
                 <Section title={t("Sentiment")}>
@@ -160,7 +189,14 @@ export default function CallSheet({
               </Section>
 
               <Section title={t("Transcript")}>
-                {call.transcript.text ? (
+                {call.transcript.turns && call.transcript.turns.length > 0 ? (
+                  <Conversation
+                    turns={call.transcript.turns}
+                    ownerName={call.owner_name}
+                    contactName={call.contact_name}
+                    language={call.transcript.language || "mr"}
+                  />
+                ) : call.transcript.text ? (
                   <>
                     <p
                       lang={call.transcript.language || "mr"}
@@ -185,6 +221,95 @@ export default function CallSheet({
           )}
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** m:ss from seconds. */
+function clock(sec: number | null | undefined): string {
+  if (sec == null) return "";
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/**
+ * The call as a chat: our team member (owner) on the right, the other side on
+ * the left. English when callsync translated the turns (switchable to the
+ * Marathi original), otherwise Marathi only.
+ */
+function Conversation({
+  turns,
+  ownerName,
+  contactName,
+  language,
+}: {
+  turns: CallTurn[];
+  ownerName: string | null;
+  contactName: string | null;
+  language: string;
+}) {
+  const { t } = useT();
+  const translated = turns.some((x) => x.text_en && x.text_en.trim());
+  const [english, setEnglish] = useState(true);
+  const showEn = translated && english;
+
+  const who = (x: CallTurn) =>
+    x.role === "owner"
+      ? ownerName || t("Our side")
+      : x.role === "contact"
+        ? contactName || t("Contact")
+        : t("Speaker {label}", { label: x.speaker || "?" });
+
+  return (
+    <div>
+      {translated && (
+        <div className="mb-2 inline-flex rounded-lg border border-brand-border bg-card p-0.5 text-[11px]" role="group" aria-label={t("Transcript language")}>
+          {[
+            { en: true, label: "English" },
+            { en: false, label: "मराठी" },
+          ].map((o) => (
+            <button
+              key={o.label}
+              type="button"
+              aria-pressed={english === o.en}
+              onClick={() => setEnglish(o.en)}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium",
+                english === o.en ? "bg-brand-dark text-white dark:bg-white dark:text-black" : "text-brand-muted hover:text-brand-dark",
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <ol className="space-y-2 rounded-lg border border-brand-border bg-card p-3">
+        {turns.map((x, i) => {
+          const mine = x.role === "owner";
+          const text = showEn ? x.text_en || x.text : x.text;
+          return (
+            <li key={i} className={cn("flex flex-col", mine ? "items-end" : "items-start")}>
+              <span className="mb-0.5 text-[10px] text-brand-muted">
+                {who(x)}
+                {x.start != null ? ` · ${clock(x.start)}` : ""}
+              </span>
+              <p
+                lang={showEn && x.text_en ? "en" : language}
+                className={cn(
+                  "max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-1.5 text-sm leading-6",
+                  mine ? "rounded-br-sm bg-brand-dark text-white dark:bg-white/90 dark:text-black" : "rounded-bl-sm bg-subtle text-brand-dark",
+                )}
+              >
+                {text}
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-1 text-[11px] text-brand-muted">
+        {t("Speakers separated automatically; may contain mistakes.")}
+        {showEn ? ` ${t("Translated by AI.")}` : ""}
+      </p>
     </div>
   );
 }

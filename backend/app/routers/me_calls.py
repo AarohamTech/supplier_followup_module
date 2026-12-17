@@ -10,8 +10,9 @@ user comes from the bearer token only. Shapes follow what the Android app
 * `POST /api/me/calls/{id}/link-po` `{"po_number": "…"}` → link the call to a
   PO (blank unlinks). The app ignores the body; we return the updated call.
 
-Fields H-Connect does not hold yet are sent empty so the app hides them:
-`summary_points` (`[]`), `transcript.turns` (`[]`) and `date_change` (`null`).
+`summary_points`, `decisions` and `transcript.turns` are what callsync sent
+(`[]` for calls from before they existed); each turn may carry `text_en`, its
+English translation. `date_change` is not held yet and is always `null`.
 """
 from __future__ import annotations
 
@@ -50,8 +51,10 @@ def _call_out(c: BridgeCall, task_count: int, tasks: Optional[list] = None, *,
         "direction": c.direction,
         "started_at": _iso(c.started_at or c.received_at or c.created_at),
         "duration_sec": int(round(c.duration_sec)) if c.duration_sec is not None else None,
+        "title": c.title,
         "summary": c.summary,
-        "summary_points": [],
+        "summary_points": c.summary_points or [],
+        "decisions": c.decisions or [],
         "contact_mood": c.contact_mood,
         "complaint": bool(c.complaint),
         "escalation_risk": c.escalation_risk,
@@ -68,7 +71,7 @@ def _call_out(c: BridgeCall, task_count: int, tasks: Optional[list] = None, *,
             "language": c.transcript_language,
             "text": c.transcript_text,
             "truncated": bool(c.transcript_truncated),
-            "turns": [],
+            "turns": c.transcript_turns or [],
         }
     if tasks is not None:
         out["tasks"] = [CommunicationTaskOut.model_validate(t).model_dump(mode="json") for t in tasks]
@@ -105,7 +108,8 @@ def my_calls(
     for that); `task_count` says how many tasks came from each."""
     rows = list(db.scalars(
         select(BridgeCall)
-        .options(defer(BridgeCall.transcript_text), defer(BridgeCall.tasks_json))
+        .options(defer(BridgeCall.transcript_text), defer(BridgeCall.tasks_json),
+                     defer(BridgeCall.transcript_turns))
         .where(*_filters(user, None, q, days))
         .order_by(_when().desc(), BridgeCall.id.desc())
         .limit(limit)

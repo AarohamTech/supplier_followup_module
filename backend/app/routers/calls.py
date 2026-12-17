@@ -89,6 +89,7 @@ def _row(c: BridgeCall, task_count: int) -> dict[str, Any]:
         "direction": c.direction,
         "started_at": _iso(c.started_at or c.received_at or c.created_at),
         "duration_sec": c.duration_sec,
+        "title": c.title,
         "summary": c.summary,
         "contact_mood": c.contact_mood,
         "complaint": bool(c.complaint),
@@ -160,7 +161,8 @@ def list_calls(
         db.scalars(
             select(BridgeCall)
             # The list never shows the transcript or the raw task list.
-            .options(defer(BridgeCall.transcript_text), defer(BridgeCall.tasks_json))
+            .options(defer(BridgeCall.transcript_text), defer(BridgeCall.tasks_json),
+                     defer(BridgeCall.transcript_turns))
             .where(*view_conds)
             .order_by(_when().desc(), BridgeCall.id.desc())
             .limit(limit)
@@ -227,7 +229,12 @@ def get_call(
                 "language": call.transcript_language,
                 "text": call.transcript_text,
                 "truncated": bool(call.transcript_truncated),
+                "turns": call.transcript_turns or [],
             },
+            "summary_points": call.summary_points or [],
+            "decisions": call.decisions or [],
+            "supplier_name": call.supplier_name,
+            "po_number": call.po_number,
             "generated_by": call.generated_by,
             "tasks": [
                 {
