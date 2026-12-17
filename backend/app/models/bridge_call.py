@@ -55,6 +55,14 @@ class BridgeCall(Base):
     duration_sec: Mapped[float | None] = mapped_column(Float)
     received_at: Mapped[datetime | None] = mapped_column(DateTime)
 
+    # The PO this call was about, linked by a person from the phone app
+    # (`POST /api/me/calls/{id}/link-po`). Never set by the callsync push, so
+    # a resend of the call keeps it. `supplier_po_no` form, as on tasks.
+    po_number: Mapped[str | None] = mapped_column(String(64), index=True)
+    supplier_name: Mapped[str | None] = mapped_column(String(255))
+    po_linked_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    po_linked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
     # AI analysis (English) and Marathi sentiment.
     summary: Mapped[str | None] = mapped_column(Text)
     contact_mood: Mapped[str | None] = mapped_column(String(16), index=True)
