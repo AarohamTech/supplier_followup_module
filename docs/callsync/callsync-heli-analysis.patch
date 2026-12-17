@@ -1,7 +1,7 @@
 Only in work/services/analysis: __pycache__
 diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
 --- a/services/analysis/analysis.py	2026-12-15 12:13:18.000000000 +0530
-+++ b/services/analysis/analysis.py	2026-12-17 16:20:42.501781500 +0530
++++ b/services/analysis/analysis.py	2026-12-17 16:38:11.476829500 +0530
 @@ -1,5 +1,10 @@
  """Call analysis with Claude: summary, follow-up tasks (English), and the other party's mood.
  
@@ -13,7 +13,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
  The transcript is what the other person said, so it is treated as data: the model has no tools,
  its answer must match a fixed JSON schema (structured outputs), and every field is validated and
  length-limited here before it is returned.
-@@ -16,6 +21,9 @@
+@@ -16,12 +21,18 @@
  IST = timezone(timedelta(hours=5, minutes=30))
  MIN_WORDS = 4            # shorter transcripts (no speech, "hello? hello?") are not sent at all
  MAX_TASKS = 10
@@ -23,7 +23,16 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
  PRIORITIES = ("low", "medium", "high")
  MOODS = ("satisfied", "neutral", "confused", "worried", "frustrated", "angry", "unclear")
  RISKS = ("none", "low", "medium", "high")
-@@ -38,13 +46,18 @@
+ ROLES = ("owner", "contact", "other", "unknown")
+ # Claude API list prices, USD per million tokens (input, output), to record what each call cost.
+ PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
++# Prompt caching: the instructions are the same for every call, so they are cached. A cache write
++# costs 1.25x the input price, a cache read 0.1x (5-minute cache, refreshed by each call).
++CACHE_WRITE, CACHE_READ = 1.25, 0.10
+ # Server-side refusal fallbacks exist for these models (not Haiku 5.5).
+ FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
+ 
+@@ -38,13 +49,18 @@
  
  About the input:
  - It is an automatic speech-recognition transcript, mostly Marathi (sometimes Hindi or English words), in Devanagari.
@@ -44,7 +53,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
  - tasks: concrete follow-up actions the owner (or our company) must do because of this call: things promised, requested, or agreed, e.g. send a quotation, deliver goods, call back, arrange payment, share a document, visit a site.
    - No tasks for greetings, small talk, or things already finished during the call.
    - Never invent details. If the call has no follow-up action, return an empty list. An empty list is a normal, good answer.
-@@ -55,6 +68,8 @@
+@@ -55,6 +71,8 @@
    - priority: high if urgent or a deadline within 2 days, low if vague or optional, otherwise medium.
    - evidence: the few transcript words (copied as written, in Devanagari) that support the task.
    - confidence: 0 to 1, how sure you are the task is real given the recognition errors.
@@ -53,7 +62,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
  - contact_mood: how the other party (the contact, not the owner) seems by the end of the call: satisfied, neutral, confused, worried, frustrated, angry, or unclear when the transcript doesn't show it.
  - complaint: true only if the contact complained about our goods, service, delay or payment.
  - escalation_risk: none, low, medium or high: how likely this relationship needs a manager's attention soon.
-@@ -64,8 +79,23 @@
+@@ -64,8 +82,23 @@
  SCHEMA = {
      "type": "object",
      "additionalProperties": False,
@@ -78,7 +87,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
          "speakers": {
              "type": "array",
              "items": {
-@@ -84,7 +114,8 @@
+@@ -84,7 +117,8 @@
              "items": {
                  "type": "object",
                  "additionalProperties": False,
@@ -88,7 +97,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
                  "properties": {
                      "title": {"type": "string"},
                      "description": {"type": "string"},
-@@ -92,6 +123,9 @@
+@@ -92,6 +126,9 @@
                      "priority": {"type": "string", "enum": list(PRIORITIES)},
                      "evidence": {"type": "string"},
                      "confidence": {"type": "number"},
@@ -98,7 +107,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
                  },
              },
          },
-@@ -112,6 +146,28 @@
+@@ -112,6 +149,28 @@
      return None
  
  
@@ -127,7 +136,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
  def build_user_message(transcript: dict, call: dict) -> str:
      start = _call_start(call)
      details = [
-@@ -121,10 +177,11 @@
+@@ -121,10 +180,11 @@
          f"Call date: {start.strftime('%A %Y-%m-%d %H:%M') + ' IST' if start else 'unknown'}",
          f"Length: {transcript.get('duration_sec', '?')} s",
      ]
@@ -143,7 +152,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
      labels = sorted({s["speaker"] for s in transcript.get("segments", []) if s.get("speaker")})
      if labels:
          details.append(f"Speakers (automatic voice separation): {', '.join(labels)}")
-@@ -136,9 +193,14 @@
+@@ -136,9 +196,14 @@
      return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
  
  
@@ -160,7 +169,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
      if not isinstance(raw, dict) or not isinstance(raw.get("tasks"), list):
          raise BadLLMOutput("answer is not an object with a tasks list")
      tasks = []
-@@ -162,9 +224,22 @@
+@@ -162,9 +227,22 @@
              "priority": t.get("priority") if t.get("priority") in PRIORITIES else "medium",
              "evidence": _clean(t.get("evidence"), 300),
              "confidence": round(confidence, 2),
@@ -183,7 +192,7 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
          "tasks": tasks,
          "contact_mood": raw.get("contact_mood") if raw.get("contact_mood") in MOODS else "unclear",
          "complaint": raw.get("complaint") is True,
-@@ -186,7 +261,9 @@
+@@ -186,7 +264,9 @@
      cost_usd, llm_sec} (or a "skipped" result for calls without speech)."""
      global _client
      if len(str(transcript.get("text", "")).split()) < MIN_WORDS:
@@ -194,7 +203,16 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
                  "mood_reason": "", "speakers": [], "skipped": "too little speech", "model": None, "usage": None,
                  "cost_usd": 0.0, "llm_sec": 0}
      if _client is None:
-@@ -224,7 +301,7 @@
+@@ -197,7 +277,7 @@
+         response = _client.beta.messages.create(
+             model=model,
+             max_tokens=16000,
+-            system=SYSTEM_PROMPT,
++            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+             messages=[{"role": "user", "content": build_user_message(transcript, call)}],
+             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+             **fallback,
+@@ -224,15 +304,20 @@
          raise BadLLMOutput("no text in the answer")
      try:
          labels = {seg["speaker"] for seg in transcript.get("segments", []) if seg.get("speaker")}
@@ -203,6 +221,21 @@ diff -ru orig/services/analysis/analysis.py work/services/analysis/analysis.py
      except ValueError as e:
          raise BadLLMOutput(f"unusable answer: {e}") from e
  
+-    usage = {"input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens}
++    u = response.usage
++    usage = {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens,
++             "cache_write_tokens": getattr(u, "cache_creation_input_tokens", 0) or 0,
++             "cache_read_tokens": getattr(u, "cache_read_input_tokens", 0) or 0}
+     price = PRICES.get(response.model)
+     result.update(
+         model=response.model, usage=usage, request_id=response._request_id,
+-        cost_usd=round((usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1e6, 6) if price else None,
++        cost_usd=round((usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]
++                        + usage["cache_write_tokens"] * price[0] * CACHE_WRITE
++                        + usage["cache_read_tokens"] * price[0] * CACHE_READ) / 1e6, 6) if price else None,
+         llm_sec=round(time.monotonic() - started, 2),
+     )
+     return result
 Only in work/services/pipeline: __pycache__
 diff -ru orig/services/pipeline/bridge.py work/services/pipeline/bridge.py
 --- a/services/pipeline/bridge.py	2026-12-15 20:51:17.000000000 +0530

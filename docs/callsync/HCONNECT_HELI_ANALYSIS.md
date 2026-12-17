@@ -57,6 +57,7 @@ The matching code change for callsync is in [`callsync-heli-analysis.patch`](cal
 - **Translation rules in the prompt:** keep names, numbers and quantities exactly; fix obvious recognition errors only when the meaning is clear; never add anything.
 - **PO numbers:** the prompt says never to invent one. H-Connect only links a PO number that exists.
 - **Cost:** the translation adds output tokens, roughly doubling the per-call cost on Sonnet 5.5 (about $0.008 → $0.015). `CLAUDE_MODEL` can switch the model.
+- **Prompt caching:** the instructions are the same for every call, so they're sent with `cache_control`. Repeat calls within 5 minutes read them from cache at 0.1× the input price. `cost_usd` now counts cache writes (1.25×) and reads (0.1×).
 
 ## Please confirm
 
