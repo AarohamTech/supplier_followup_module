@@ -30,6 +30,9 @@ def _line(db, *, crm, po="PO1", supplier="Acme", owner=None, material=None, cust
     r = ProcurementRecord(
         crm_no=crm, material_name=material or f"M-{crm}", supplier_po_no=po,
         supplier_name=supplier, owner_emp_code=owner, customer_name=customer,
+        # ERP line keys, required to raise a cancel request
+        ref_trn_no="118262770111000001", cust_material_code=1010000001,
+        po_trn_no="102262770111000001", po_material_code=1010000002,
     )
     db.add(r); db.commit(); db.refresh(r)
     return r

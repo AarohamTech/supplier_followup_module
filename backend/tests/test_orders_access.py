@@ -35,7 +35,10 @@ class OrdersAccessTests(unittest.TestCase):
 
         def line(po, name, owner):
             db.add(ProcurementRecord(crm_no=f"CRM-{po}", material_name="Widget",
-                                     supplier_po_no=po, supplier_name=name, owner_emp_code=owner))
+                                     supplier_po_no=po, supplier_name=name, owner_emp_code=owner,
+                                     # ERP line keys, required to raise a cancel request
+                                     ref_trn_no="118262770111000001", cust_material_code=1010000001,
+                                     po_trn_no="102262770111000001", po_material_code=1010000002))
         line("PO-E1-A", "ACME TOOLS", "E1")   # owned by E1
         line("PO-E2-A", "ACME TOOLS", "E2")   # same supplier, other owner
         line("PO-E2-B", "BETA PARTS", "E2")   # other owner, other supplier

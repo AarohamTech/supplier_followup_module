@@ -22,7 +22,7 @@ from typing import Any
 
 import requests
 from jose import jwt as jose_jwt
-from sqlalchemy import case, func, select, text
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ from ..models.supplier import SupplierMaster
 from ..schemas.procurement import ProcurementCreate
 from .crm_config import CrmConfig
 from .followup_engine import get_followup_rule
+from .po_line_keys import backfill_line_keys, keys_from_raw, to_code
 from .procurement_sync_service import normalize_procurement_row
 
 log = logging.getLogger(__name__)
@@ -382,16 +383,22 @@ def sync_quantities(db: Session, cfg: CrmConfig) -> dict[str, int]:
             ProcurementRecord.id, ProcurementRecord.po_trn_no, ProcurementRecord.material_name,
             ProcurementRecord.po_qty, ProcurementRecord.grn_qty, ProcurementRecord.pending_qty,
             ProcurementRecord.po_type, ProcurementRecord.receipt_status,
+            ProcurementRecord.po_material_code,
         ).where(ProcurementRecord.po_trn_no.isnot(None))
     ).all()
 
     matched = 0
     changes: list[dict[str, Any]] = []
+    code_fills: list[dict[str, Any]] = []
     for rec in recs:
         row = index.get((str(rec.po_trn_no).strip(), str(rec.material_name or "").strip().upper()))
         if row is None:
             continue
         matched += 1
+        # The desk feed is the source of PoMaterialCode; the qty feed's
+        # MaterialCode (same PO line) fills it when the desk row lacks it.
+        if rec.po_material_code is None and (code := to_code(row.get("MaterialCode"))):
+            code_fills.append({"id": rec.id, "po_material_code": code})
         po_qty = _qty_num(row.get("PoQty"))
         grn_qty = _qty_num(row.get("GrnQty"))
         pending_qty = _qty_num(row.get("PendQty"))
@@ -410,8 +417,12 @@ def sync_quantities(db: Session, cfg: CrmConfig) -> dict[str, int]:
 
     if changes:
         _apply_qty_changes(db, changes)
+    if code_fills:
+        db.execute(update(ProcurementRecord), code_fills)
+    if changes or code_fills:
         db.commit()
-    return {"rows": len(rows), "recs": len(recs), "matched": matched, "updated": len(changes)}
+    return {"rows": len(rows), "recs": len(recs), "matched": matched, "updated": len(changes),
+            "codes": len(code_fills)}
 
 
 def _apply_qty_changes(db: Session, changes: list[dict[str, Any]]) -> None:
@@ -471,7 +482,7 @@ def _qty_sync_for_run(db: Session, cfg: CrmConfig, *, force: bool = False) -> st
         stats = sync_quantities(db, cfg)
         log.info("[crm] qty sync desk=%s rows=%d matched=%d updated=%d",
                  cfg.desk_id, stats["rows"], stats["matched"], stats["updated"])
-        return "qty-sync: rows={rows} recs={recs} matched={matched} updated={updated}".format(**stats)
+        return "qty-sync: rows={rows} recs={recs} matched={matched} updated={updated} po-codes={codes}".format(**stats)
     except Exception as exc:  # noqa: BLE001
         try:
             db.rollback()
@@ -691,6 +702,8 @@ def _col_values(payload: dict[str, Any]) -> dict[str, Any]:
         "pending_qty": payload.get("pending_qty"),
         "receipt_status": _receipt_status(payload),
         "crm_raw": payload.get("crm_raw"),
+        # ERP line keys for cancel requests (RefTrnNo, CustMaterialCode, PoMaterialCode).
+        **keys_from_raw(payload.get("crm_raw")),
         "followup_status": rule.followup_status,
         "escalation_level": rule.escalation_level,
         "ai_required": rule.ai_required,
@@ -820,6 +833,9 @@ def _bulk_upsert(db: Session, raw_rows: list[dict[str, Any]]) -> tuple[int, int,
                 "pending_qty": stmt.excluded.pending_qty,
                 "receipt_status": stmt.excluded.receipt_status,
                 "crm_raw": stmt.excluded.crm_raw,
+                "ref_trn_no": func.coalesce(stmt.excluded.ref_trn_no, tbl.c.ref_trn_no),
+                "cust_material_code": func.coalesce(stmt.excluded.cust_material_code, tbl.c.cust_material_code),
+                "po_material_code": func.coalesce(stmt.excluded.po_material_code, tbl.c.po_material_code),
                 "source_hash": stmt.excluded.source_hash,
                 "followup_status": case(
                     (sig == "GREEN", "PENDING_ACK"),
@@ -1010,6 +1026,14 @@ def poll_and_ingest(
 
     duration_ms = int((time.time() - t0) * 1000)
     message = _feed_profile(feed)
+    # Unchanged rows are not rewritten, so fill their ERP line keys from crm_raw.
+    try:
+        filled = backfill_line_keys(db)
+        if filled:
+            message = f"{message} || line-keys backfilled={filled}"
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        log.exception("[crm] line-key backfill failed (ignored)")
     qty_note = _qty_sync_for_run(db, cfg, force=(trigger == "manual"))
     if qty_note:
         message = f"{message} || {qty_note}"

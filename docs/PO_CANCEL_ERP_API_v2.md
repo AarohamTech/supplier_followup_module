@@ -2,7 +2,7 @@
 
 **For:** ERP development team
 **From:** H-Connect team
-**Status:** Implemented in H-Connect. Waiting for the ERP endpoint.
+**Status:** Live. The ERP endpoint accepts requests since 2026-12-16. `CancelLevel` and the line-key rule added the same day.
 
 ## How it works
 
@@ -45,7 +45,7 @@ Authorization: Bearer <token from POST /api/login>
 Content-Type: application/json
 ```
 
-### Sample: PO 000449 cancelled in full (2 lines), and 1 line of PO 000512
+### Sample: one PO line and one line whose PO is not generated yet
 
 The body is a flat list: **one entry per material line**, and every entry carries
 all the request, PO and line fields. There is no nesting.
@@ -54,74 +54,52 @@ all the request, PO and line fields. There is no nesting.
 {
   "Lines": [
     {
-      "RequestId": "HC-CXL-20261213-00007",
+      "RequestId": "HC-CXL-20261216-00075",
       "CompanyId": "102",
       "CreatedBy": "1010000028",
       "CreatedByName": "Ninad Pawar",
-      "CreatedAt": "2026-12-13T10:00:00Z",
-      "Remark": "Customer order cancelled",
-      "PoNo": "000449",
-      "PoShortRefTrnNo": "2627-001703",
-      "PoRefTrnNo": "118262770111005059",
-      "SupplierName": "VEDANT TOOLS PVT LTD",
-      "PoDate": "2026-06-14",
+      "CreatedAt": "2026-12-16T10:00:00Z",
+      "Remark": "need to close po because of rate issue",
+      "PoNo": "010000",
+      "PoShortRefTrnNo": "2627-004959",
+      "SupplierName": "SHRI TRADING CO.",
+      "PoDate": "2026-09-27",
       "CancelType": "FULL",
-      "LineId": 4821,
-      "CustMaterialCode": 1011313343,
-      "PoMaterialCode": 1011325383,
-      "RefTrnNo": "119262770111000130",
-      "MaterialName": "BLIND SLEEVE 70 X 100",
-      "Uom": "NOS",
-      "Qty": 1800.0,
-      "CancelRemark": "Customer order cancelled",
+      "LineId": 175872,
+      "CancelLevel": "PO",
+      "RefTrnNo": "118262770111010000",
+      "CustMaterialCode": 1010337409,
+      "PoRefTrnNo": "102262770111004959",
+      "PoMaterialCode": 1010388528,
+      "MaterialName": "OIL - SAE 30 SERVO MAKE",
+      "Uom": "LTR",
+      "Qty": 100.0,
+      "CancelRemark": "need to close po because of rate issue",
       "Status": "PENDING",
       "DecisionRemark": null
     },
     {
-      "RequestId": "HC-CXL-20261213-00007",
+      "RequestId": "HC-CXL-20261216-00075",
       "CompanyId": "102",
       "CreatedBy": "1010000028",
       "CreatedByName": "Ninad Pawar",
-      "CreatedAt": "2026-12-13T10:00:00Z",
-      "Remark": "Customer order cancelled",
-      "PoNo": "000449",
-      "PoShortRefTrnNo": "2627-001703",
-      "PoRefTrnNo": "118262770111005059",
-      "SupplierName": "VEDANT TOOLS PVT LTD",
-      "PoDate": "2026-06-14",
+      "CreatedAt": "2026-12-16T10:00:00Z",
+      "Remark": "need to close po because of rate issue",
+      "PoNo": "006773",
+      "PoShortRefTrnNo": null,
+      "SupplierName": null,
+      "PoDate": null,
       "CancelType": "FULL",
-      "LineId": 4822,
-      "CustMaterialCode": 1011313350,
-      "PoMaterialCode": 1011325390,
-      "RefTrnNo": "119262770111000130",
-      "MaterialName": "BLIND SLEEVE 50 X 80",
+      "LineId": 100540,
+      "CancelLevel": "INDENT",
+      "RefTrnNo": "118262770111006773",
+      "CustMaterialCode": 1011346007,
+      "PoRefTrnNo": null,
+      "PoMaterialCode": null,
+      "MaterialName": "2NU SPGW 09T310 BN700",
       "Uom": "NOS",
-      "Qty": 1200.0,
-      "CancelRemark": "Customer order cancelled",
-      "Status": "PENDING",
-      "DecisionRemark": null
-    },
-    {
-      "RequestId": "HC-CXL-20261213-00007",
-      "CompanyId": "102",
-      "CreatedBy": "1010000028",
-      "CreatedByName": "Ninad Pawar",
-      "CreatedAt": "2026-12-13T10:00:00Z",
-      "Remark": "Customer order cancelled",
-      "PoNo": "000512",
-      "PoShortRefTrnNo": "2627-001788",
-      "PoRefTrnNo": "118262770111005144",
-      "SupplierName": "SAI ENGINEERING WORKS",
-      "PoDate": "2026-07-02",
-      "CancelType": "PARTIAL",
-      "LineId": 5310,
-      "CustMaterialCode": 1011320019,
-      "PoMaterialCode": 1011304822,
-      "RefTrnNo": "119262770111000412",
-      "MaterialName": "MS FLANGE 150 NB",
-      "Uom": "NOS",
-      "Qty": 40.0,
-      "CancelRemark": "Wrong size ordered",
+      "Qty": 100.0,
+      "CancelRemark": "need to close po because of rate issue",
       "Status": "PENDING",
       "DecisionRemark": null
     }
@@ -129,26 +107,42 @@ all the request, PO and line fields. There is no nesting.
 }
 ```
 
+### Line keys: how the ERP finds the line
+
+`CancelLevel` says what is being cancelled and which keys are filled:
+
+| Field | `CancelLevel: "INDENT"` (PO not generated yet) | `CancelLevel: "PO"` (PO generated) |
+|---|---|---|
+| `RefTrnNo` | **Always set** | **Always set** |
+| `CustMaterialCode` | **Always set** | **Always set** |
+| `PoRefTrnNo` | `null` | **Always set** |
+| `PoMaterialCode` | `null` | **Always set** |
+
+H-Connect never sends a line with a required key missing; the user is told
+instead. The keys are fixed when the request is raised, so a resend of the same
+`RequestId` carries exactly the same values. Empty PO fields are `null`, never `0`.
+
 ### Fields (on every line)
 
 | Field | Type | Notes |
 |---|---|---|
 | `RequestId` | string | Unique ID for this request, generated by H-Connect, format `HC-CXL-YYYYMMDD-NNNNN`. Same on every line of one request. **Send it back in the notification.** |
-| `CompanyId` | string | ERP company / desk ID, e.g. `102`. |
-| `CreatedBy` | string | Employee code of the person who raised the request (email for admin users without one). |
+| `CompanyId` | string | ERP company / desk ID, e.g. `101`, `102`. |
+| `CreatedBy` | string | Employee code of the person who raised the request (email for users without one). |
 | `CreatedByName` | string | That person's name. May be null for older requests. |
 | `CreatedAt` | string | UTC timestamp, ISO 8601. |
 | `Remark` | string | Reason for the whole request. Max 500 characters. |
-| `PoNo` | string | CRM PO number. **Repeats across suppliers**, so read it together with `SupplierName` / `PoShortRefTrnNo`. |
-| `PoShortRefTrnNo` | string | Supplier PO document number. |
-| `PoRefTrnNo` | string | PO transaction number. |
-| `SupplierName` | string | Supplier name. |
+| `PoNo` | string | CRM PO number. **Repeats across suppliers**, so read it together with the line keys. |
+| `PoShortRefTrnNo` | string | Supplier PO document number. Null when `CancelLevel` is `INDENT`. |
+| `SupplierName` | string | Supplier name. Null when `CancelLevel` is `INDENT`. |
 | `PoDate` | string | Supplier PO date, `YYYY-MM-DD`. |
 | `CancelType` | string | `FULL`: every open line of this PO is in the request. `PARTIAL`: only some lines are. |
-| `LineId` | number | **H-Connect's ID for this line. Send it back in the notification.** It tells us exactly which line was approved or rejected. |
-| `CustMaterialCode` | number | **Required.** Customer material code (CRM `CustMaterialCode`). |
-| `PoMaterialCode` | number | **Required.** PO material code (CRM `PoMaterialCode`). |
-| `RefTrnNo` | string | **Required.** Customer-order transaction number (CRM `RefTrnNo`). |
+| `LineId` | number | **H-Connect's ID for this line. Send it back in the notification.** |
+| `CancelLevel` | string | `PO` or `INDENT`, see the table above. |
+| `RefTrnNo` | string | Customer-order transaction number (CRM `RefTrnNo`). Always set. |
+| `CustMaterialCode` | number | Customer material code (CRM `CustMaterialCode`). Always set. |
+| `PoRefTrnNo` | string | PO transaction number (CRM `PoRefTrnNo`). Set when `CancelLevel` is `PO`. |
+| `PoMaterialCode` | number | PO material code (CRM `PoMaterialCode`). Set when `CancelLevel` is `PO`. |
 | `MaterialName` | string | Material name, for reading. |
 | `Uom` | string | Unit. |
 | `Qty` | number | Line quantity. |
@@ -156,38 +150,28 @@ all the request, PO and line fields. There is no nesting.
 | `Status` | string | Always `PENDING` in a request. |
 | `DecisionRemark` | string | Always null in a request. |
 
-`CustMaterialCode`, `PoMaterialCode` and `RefTrnNo`, together with `PoNo`,
-identify the material line in the ERP. Only lines whose PO has been generated
-can be cancelled, so `PoMaterialCode` is always set.
-
 The whole line is cancelled; partial quantities are not supported. Each `LineId`
 appears only once per request. Maximum 500 lines per request.
 
 ### Response: acknowledge only
 
 The ERP only confirms it received the request. The decision comes later, through
-the notification in section 2.
+the notification in section 2. H-Connect reads the ERP's standard reply:
 
 ```json
-{
-  "RequestId": "HC-CXL-20261213-00007",
-  "Status": "RECEIVED",
-  "ErpRequestNo": "PCR/2627/0153",
-  "Message": ""
-}
+{ "data": { "ErpRequestNo": 202600068 }, "success": true, "message": "Success" }
 ```
 
 | Field | Notes |
 |---|---|
-| `RequestId` | Same value as in the request. |
-| `Status` | `RECEIVED`. |
-| `ErpRequestNo` | Optional. The ERP's own number for this request. H-Connect stores and displays it. |
-| `Message` | Optional. |
+| `data.ErpRequestNo` | The ERP's own number for this request. H-Connect stores and displays it. |
+| `success` | `true` when the request is saved. `false` when it is refused: put the reason in `message`. |
+| `message` | Shown to the requester when `success` is `false`. |
 
 | HTTP | Meaning | In H-Connect |
 |---|---|---|
-| 200 | Received. | The lines show "Pending cancellation – sent to ERP". |
-| 400 | Invalid body. Put the reason in `Message`. | The lines stay pending and the requester sees the error. |
+| 200, `success: true` | Received. | The lines show "Pending cancellation – sent to ERP". |
+| 200, `success: false`, or 400 | Refused. Put the reason in `message`. | The lines stay pending and the requester sees the reason. |
 | 401 | Token missing or expired. | H-Connect logs in again and retries once. |
 | 5xx or no response | ERP problem. | The lines stay pending. H-Connect can resend the request. |
 
