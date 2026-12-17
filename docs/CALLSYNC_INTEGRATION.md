@@ -11,18 +11,19 @@
 
 ## 1. Connection details (your §6.1)
 
-The H-Connect backend is on our tailnet (`dev.hariomtech@gmail.com`). Your server joins the same tailnet and calls the backend directly. The bridge does not go through the public site.
+*Updated 2026-12-14:* your server is on another tailnet, so use the public HTTPS address below. It is the H-Connect backend itself, behind a Cloudflare tunnel; the website (`h-connect.harmonytech.in`) is not in the path.
 
 | | Value |
 |---|---|
-| Base URL (Tailscale, use this) | `http://win-6c62oo8ckej.tail871f7e.ts.net:3000` |
-| Same server by IP | `http://100.122.29.21:3000` |
+| **Base URL (use this)** | **`https://hconnect-api.aaroham.cloud`** |
 | Endpoint | `PUT {base}/api/bridge/calls/{external_ref}` |
 | Health check | `GET {base}/healthz` → `200` |
+| Limits | request bodies well above 64 KB; Cloudflare waits up to 100 s for an answer, and we answer in well under 1 s |
+| Tailscale (our tailnet only) | `http://win-6c62oo8ckej.tail871f7e.ts.net:3000`. Not needed now. |
 | Test instance | none; see §5 for how to test safely against production |
 
-- Traffic stays inside the tailnet (WireGuard-encrypted), so plain `http` is fine here.
-- The app's sign-in and task calls are unchanged. They still use `https://h-connect.harmonytech.in/api/...` (your §1), and your server can keep verifying tokens with `/api/auth/me` there.
+- **Security:** HTTPS end to end, guarded by the callsync secret (§2). A wrong or missing secret gets `401`.
+- **The app is unchanged.** Its sign-in and task calls still use `https://h-connect.harmonytech.in/api/...` (your §1), and your server can keep verifying tokens with `/api/auth/me` there.
 
 ## 2. Secret (your §6.2)
 
@@ -89,7 +90,7 @@ There's no test instance, so test like this:
 - **Full test:** use your §3.8 `curl` with `external_ref` `CALL-TEST-1`. Note that it creates a real call and real tasks in H-Connect. Tell us afterwards and we'll remove them.
 
 ```bash
-BASE=http://win-6c62oo8ckej.tail871f7e.ts.net:3000
+BASE=https://hconnect-api.aaroham.cloud
 curl -s $BASE/healthz                                                    # 200
 curl -s -o /dev/null -w "%{http_code}\n" -X PUT $BASE/api/bridge/calls/CALL-TEST-1 \
   -H "X-Webhook-Secret: wrong" -H "Content-Type: application/json" -d '{}'   # 401
