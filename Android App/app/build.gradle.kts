@@ -21,8 +21,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Bump versionCode for every release you publish; phones update only to a higher number.
-        versionCode = 17
-        versionName = "1.7.3"
+        versionCode = 20
+        versionName = "1.7.6"
 
         // H-Connect server (sign-in API under /api/auth/...). Can be changed on the login screen
         // under "H-Connect server", e.g. for a test server.

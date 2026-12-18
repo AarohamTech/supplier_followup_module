@@ -122,6 +122,8 @@ object HConnectApi {
         val source: String? = null,
         /** Our server: the call is still being transcribed / analysed. */
         val processing: Boolean = false,
+        /** H-Connect user the call belongs to (whose phone recorded it). */
+        val ownerUserId: String? = null,
     ) {
         val fromServer: Boolean get() = source == "callsync"
         /** Our server's upload id, from external_ref "CALL-12". */
@@ -156,8 +158,14 @@ object HConnectApi {
     suspend fun counterCommitment(base: String, s: Session, id: Long, date: LocalDate, note: String?) =
         post(base, s, "/api/me/commitments/$id/counter", JSONObject().put("new_date", date.toString()).apply { note?.let { put("note", it) } })
 
+    /**
+     * The signed-in person's own calls. H-Connect gives managers and admins every call in the
+     * company (like its Calls page); the app shows only calls recorded on this user's phone(s).
+     */
     suspend fun calls(base: String, s: Session) =
-        get(base, s, "/api/me/calls", mapOf("limit" to "200")) { a -> (a as JSONArray).objects().mapNotNull(::parseCall) }
+        get(base, s, "/api/me/calls", mapOf("limit" to "200")) { a ->
+            (a as JSONArray).objects().mapNotNull(::parseCall).filter { it.ownerUserId != null && it.ownerUserId == s.userId }
+        }
 
     suspend fun callDetail(base: String, s: Session, id: Long) = get(base, s, "/api/me/calls/$id") { parseCall(it as JSONObject)!! }
 
@@ -297,6 +305,7 @@ object HConnectApi {
             tasks = o.optJSONArray("tasks")?.let(HConnectTasks::parseArray).orEmpty(),
             source = o.str("source"),
             processing = o.str("status") == "processing",
+            ownerUserId = o.str("owner_user_id") ?: o.optJSONObject("owner")?.str("user_id"),
         )
     }
 

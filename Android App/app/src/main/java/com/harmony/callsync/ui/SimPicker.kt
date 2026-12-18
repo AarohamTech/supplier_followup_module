@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import com.harmony.callsync.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,21 +42,29 @@ import com.harmony.callsync.OwnerNumber
 import com.harmony.callsync.Perms
 import com.harmony.callsync.SimChoice
 
-/** What the "SIMs to upload" row says: "Both SIMs", "Only SIM 1 · Jio", or a warning. */
+/** The SIMs whose calls go up right now: the ticked ones that are in the phone (all of them when nothing is set). */
+internal fun tickedSims(sims: List<OwnerNumber.Sim>, settings: AppSettings): List<OwnerNumber.Sim> =
+    settings.simFilterIds?.let { ids -> sims.filter { it.subId in ids } } ?: sims
+
+/** What the "SIMs to upload" row says: "SIM 1 · Jio and SIM 2 · Airtel", "SIM 1 · Jio only", or a warning. */
 internal fun simSummary(sims: List<OwnerNumber.Sim>, settings: AppSettings): String {
-    val chosen = settings.simFilter ?: return "Both SIMs · every recorded call is uploaded"
-    val sim = sims.firstOrNull { it.subId == chosen }
-        ?: return "${settings.simFilterLabel.ifBlank { "The SIM you picked" }} isn't in the phone · nothing is uploaded"
-    return "Only ${SimChoice.label(sim)}" + (sim.number?.let { " · " + formatNumber(it) } ?: "")
+    if (sims.isEmpty()) return "Allow Phone permission to see your SIMs"
+    val ticked = tickedSims(sims, settings)
+    return when {
+        ticked.isEmpty() -> "${settings.simFilterLabel.ifBlank { "The SIM you picked" }} isn't in the phone · nothing is uploaded"
+        ticked.size == sims.size && sims.size > 1 -> "Both SIMs · " + sims.joinToString(" and ") { SimChoice.label(it) }
+        ticked.size == sims.size -> SimChoice.label(sims[0]) + (sims[0].number?.let { " · " + formatNumber(it) } ?: "")
+        else -> ticked.joinToString(", ") { SimChoice.label(it) } + " only"
+    }
 }
 
-/** True when the chosen SIM was removed: shown in red. */
+/** True when none of the ticked SIMs is in the phone (they were removed): shown in red, nothing uploads. */
 internal fun simMissing(sims: List<OwnerNumber.Sim>, settings: AppSettings) =
-    settings.simFilter?.let { id -> sims.none { it.subId == id } } ?: false
+    sims.isNotEmpty() && tickedSims(sims, settings).isEmpty()
 
 /**
- * The choice itself: "Both SIMs", or one SIM card each, as large radio cards.
- * Saves straight away; [onChanged] is told the new summary.
+ * The SIMs in this phone, one card each with a tick box: tick the SIMs whose calls are uploaded
+ * (one or both). At least one stays ticked. Saves straight away; [onChanged] gets a short message.
  */
 @Composable
 internal fun SimOptions(onChanged: (String) -> Unit) {
@@ -62,16 +73,23 @@ internal fun SimOptions(onChanged: (String) -> Unit) {
     val settings = remember { AppSettings(ctx) }
     var reloads by remember { mutableIntStateOf(0) }
     val sims = remember(reloads) { OwnerNumber.sims(ctx) }
-    var chosen by remember { mutableStateOf(settings.simFilter) }
+    var ticked by remember(reloads) { mutableStateOf(tickedSims(sims, settings).map { it.subId }.toSet()) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { reloads++ }
     val hasCallLog = remember(reloads) { Perms.has(ctx, Manifest.permission.READ_CALL_LOG) }
 
-    fun pick(sim: OwnerNumber.Sim?) {
-        chosen = sim?.subId
-        settings.simFilter = sim?.subId
-        settings.simFilterLabel = sim?.let { SimChoice.label(it) }.orEmpty()
+    fun toggle(sim: OwnerNumber.Sim) {
+        val next = if (sim.subId in ticked) ticked - sim.subId else ticked + sim.subId
+        if (next.isEmpty()) {
+            onChanged("Keep at least one SIM ticked. To stop all uploads, turn off \"Upload after each call\".")
+            return
+        }
+        ticked = next
+        val all = sims.all { it.subId in next }
+        settings.simFilterIds = if (all) null else next          // every SIM ticked = no filter
+        settings.simFilterLabel = sims.filter { it.subId in next }.joinToString(", ") { SimChoice.label(it) }
         settings.simChoiceAsked = true
-        onChanged(sim?.let { "Only calls on ${SimChoice.label(it)} will be uploaded" } ?: "Calls on both SIMs will be uploaded")
+        onChanged(if (all) "Calls on ${if (sims.size > 1) "both SIMs" else SimChoice.label(sims[0])} will be uploaded"
+            else "Only calls on ${settings.simFilterLabel} will be uploaded")
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -82,50 +100,60 @@ internal fun SimOptions(onChanged: (String) -> Unit) {
                 Modifier.fillMaxWidth())
             return@Column
         }
-        SimOption("Both SIMs", "Every recorded call is uploaded", chosen == null) { pick(null) }
+        Text(if (sims.size > 1) "Tick the SIMs whose calls should be uploaded. Tick both to upload every call."
+            else "This phone has one SIM. Its calls are uploaded. If you add a second SIM, it will be listed here too.",
+            color = h.text2, style = MaterialTheme.typography.bodyLarge)
         sims.forEach { sim ->
-            SimOption(
-                title = "Only ${SimChoice.label(sim)}",
-                subtitle = (sim.number?.let { formatNumber(it) + " · " } ?: "") +
-                    sims.filter { it != sim }.joinToString(", ") { "SIM ${it.slot}" }.ifEmpty { "other SIM" }.let { "Calls on $it are not uploaded" },
-                selected = chosen == sim.subId,
-            ) { pick(sim) }
+            val on = sim.subId in ticked
+            SimCheck(
+                title = SimChoice.label(sim),
+                subtitle = (sim.number?.let { formatNumber(it) } ?: "Number not shown by the SIM") +
+                    if (on) " · calls uploaded" else " · calls stay on the phone",
+                checked = on,
+                // The only ticked SIM can't be unticked (and a single-SIM phone has nothing to choose).
+                enabled = sims.size > 1,
+            ) { toggle(sim) }
         }
-        // A missing SIM that is still the choice: show it so the user can see why nothing uploads.
-        chosen?.takeIf { id -> sims.none { it.subId == id } }?.let {
-            SimOption("Only ${settings.simFilterLabel.ifBlank { "the SIM you picked" }}",
-                "Not in this phone now: nothing is uploaded until you pick again", selected = true, warn = true) {}
+        // Ticked SIMs that were taken out of the phone: say why nothing uploads.
+        if (simMissing(sims, settings)) {
+            Text("${settings.simFilterLabel.ifBlank { "The SIM you picked" }} isn't in this phone, so no calls are uploaded. Tick a SIM above.",
+                color = h.redText, style = MaterialTheme.typography.bodyMedium)
         }
-        if (chosen != null && !hasCallLog) {
+        if (ticked.size < sims.size && !hasCallLog) {
             Text("Allow Call log so the app can tell which SIM each call used. Until then, calls are not uploaded.",
                 color = h.redText, style = MaterialTheme.typography.bodyMedium)
             RedButton("Allow call log", { permLauncher.launch(arrayOf(Manifest.permission.READ_CALL_LOG)) }, Modifier.fillMaxWidth())
         }
-        Text("Recordings of calls that aren't uploaded are left on the phone as they are. Changing this later doesn't upload calls that were already left out.",
-            color = h.muted, style = MaterialTheme.typography.bodyMedium)
+        if (sims.size > 1) {
+            Text("Recordings of calls that aren't uploaded are left on the phone as they are. Ticking a SIM later doesn't upload calls that were already left out.",
+                color = h.muted, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
 @Composable
-private fun SimOption(title: String, subtitle: String, selected: Boolean, warn: Boolean = false, onClick: () -> Unit) {
+private fun SimCheck(title: String, subtitle: String, checked: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val h = LocalHc.current
-    val accent = if (warn) h.redText else h.red
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (selected) h.redTint else h.card)
-            .border(if (selected) 2.dp else 1.dp, if (selected) accent else h.border, RoundedCornerShape(16.dp))
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .background(if (checked) h.redTint else h.card)
+            .border(if (checked) 2.dp else 1.dp, if (checked) h.red else h.border, RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (selected) accent else h.faint, CircleShape),
+            Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                .background(if (checked) h.red else h.card)
+                .border(2.dp, if (checked) h.red else h.faint, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
-        ) { if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(accent)) }
+        ) {
+            if (checked) Icon(painterResource(R.drawable.hc_check), "Ticked", tint = Color.White, modifier = Modifier.size(16.dp))
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = h.text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-            Text(subtitle, color = if (warn) h.redText else h.muted, style = MaterialTheme.typography.bodyMedium)
+            Text(subtitle, color = h.muted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -139,12 +167,12 @@ internal fun SimChoiceDialog(onDone: (String?) -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { onDone(message) },
-        title = { Text(if (missing) "The SIM you picked isn't in the phone" else "This phone has 2 SIMs") },
+        title = { Text(if (missing) "The SIM you picked isn't in the phone" else "Which SIMs' calls should be uploaded?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (missing) "No calls are uploaded until you choose again."
-                    else "Which calls should be uploaded? For example, pick your work SIM to keep personal calls off the server.",
-                    color = h.text2, style = MaterialTheme.typography.bodyLarge)
+                if (missing) Text("No calls are uploaded until you tick a SIM.", color = h.text2, style = MaterialTheme.typography.bodyLarge)
+                else Text("For example, untick your personal SIM to keep those calls off the server.", color = h.text2,
+                    style = MaterialTheme.typography.bodyLarge)
                 SimOptions { message = it }
             }
         },

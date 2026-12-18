@@ -5,13 +5,12 @@ import android.content.Context
 /**
  * Which SIM's calls are uploaded, on dual-SIM phones (Profile & settings > SIMs to upload).
  *
- * "Both SIMs" (default) uploads everything. Picking one SIM uploads only calls made or received on
- * it; recordings of calls on the other SIM are marked "skipped": never uploaded and never deleted.
+ * By default every SIM's calls are uploaded. With some SIMs unticked, only calls made or received on
+ * a ticked SIM go up; recordings of calls on the others are marked "skipped": never uploaded, never deleted.
  * The choice is stored by subscription id, which stays with the SIM card even if it moves slot.
  *
- * Privacy first: when one SIM is picked and the app can't tell which SIM a call used (no call-log
- * permission, or the recording didn't match a call-log entry), the recording is NOT uploaded,
- * unless the phone has only the picked SIM in it at that moment.
+ * Privacy first: when a SIM is unticked and the app can't tell which SIM a call used (no call-log
+ * permission, or the recording didn't match a call-log entry), the recording is NOT uploaded.
  */
 object SimChoice {
 
@@ -21,8 +20,8 @@ object SimChoice {
         data class Skip(val reason: String) : Decision
     }
 
-    /** The chosen subscription id, or null for "Both SIMs". */
-    fun chosen(context: Context): Int? = AppSettings(context).simFilter
+    /** The chosen subscription ids, or null for every SIM. */
+    fun chosen(context: Context): Set<Int>? = AppSettings(context).simFilterIds
 
     fun decide(context: Context, call: CallLogLookup.CallInfo?): Decision {
         val wanted = chosen(context) ?: return Decision.Upload
@@ -30,10 +29,11 @@ object SimChoice {
         // No SIM list (Phone permission withdrawn): can't check, so don't risk uploading a personal call.
         if (sims.isEmpty()) return Decision.Skip("Not uploaded: allow Phone permission to tell your SIMs apart")
         val used = OwnerNumber.simForCall(context, call?.phoneAccountId, sims)
+        // Every SIM in the phone is ticked: nothing to filter.
+        if (sims.all { it.subId in wanted }) return Decision.Upload
         return when {
-            used != null && used.subId == wanted -> Decision.Upload
+            used != null && used.subId in wanted -> Decision.Upload
             used != null -> Decision.Skip("Not uploaded: call on ${label(used)}")
-            sims.singleOrNull()?.subId == wanted -> Decision.Upload
             else -> Decision.Skip("Not uploaded: couldn't tell which SIM this call used")
         }
     }

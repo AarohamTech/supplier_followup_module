@@ -21,8 +21,8 @@ class App : Application() {
         }
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(channel, updates, account, hconnect))
         HConnectWatchWorker.schedule(this)
-        // Touch syncFromMillis so the "only new recordings" watermark is set at first launch.
-        AppSettings(this).syncFromMillis
+        // Only recordings made from this install / update on are uploaded.
+        AppSettings(this).markInstallOrUpdate(BuildConfig.VERSION_CODE.toLong())
     }
 
     companion object {

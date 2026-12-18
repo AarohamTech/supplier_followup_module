@@ -74,7 +74,7 @@ internal fun ProfileSettingsScreen(
     when (sub) {
         Sub.MAIN -> { BackHandler(onBack = onBack); Main(page, sync, updateState, onBack, open = { sub = it }, onSessionChange, onSignOut) }
         Sub.FOLDERS -> SubPage("Recording folders", onBack = { sub = Sub.MAIN }) {
-            FoldersCard(folders = sync.snapshot.folders, custom = sync.customFolders, onAdd = sync::addFolder, onRemove = sync::removeFolder)
+            FoldersPage(sync)
         }
         Sub.SIMS -> SubPage("SIMs to upload", onBack = { sub = Sub.MAIN }) {
             SimOptions { msg -> sync.say(msg); sync.refresh() }
@@ -100,7 +100,6 @@ private fun Main(
     val session = page.session
     var switching by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    var confirmBackfill by remember { mutableStateOf(false) }
     var notifyPo by remember { mutableStateOf(settings.notifyNewPo) }
     var notifyDate by remember { mutableStateOf(settings.notifyDateChange) }
     var notifyDaily by remember { mutableStateOf(settings.notifyDailySummary) }
@@ -211,16 +210,13 @@ private fun Main(
                     HcSwitch(sync.deleteAfterUpload, sync::changeDeleteAfterUpload)
                 }
                 HcDivider()
-                if (sync.syncFrom == 0L) HcRow("Older recordings", "Included: every recording on the phone is uploaded")
-                else HcRow("Upload older recordings", "Now only calls after " +
-                    DateUtils.formatDateTime(ctx, sync.syncFrom, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME), onClick = { confirmBackfill = true })
-                // Dual-SIM phones only (or a chosen SIM that was since removed).
+                HcRow("Uploading calls from", DateUtils.formatDateTime(ctx, sync.syncFrom, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME) +
+                    " · when this version was installed. Older recordings stay on the phone.")
+                // Always shown: which SIM's calls are uploaded (dual-SIM phones pick one or both).
                 val sims = remember(s) { OwnerNumber.sims(ctx) }
-                if (sims.size > 1 || settings.simFilter != null) {
-                    HcDivider()
-                    HcRow("SIMs to upload", simSummary(sims, settings), onClick = { open(Sub.SIMS) },
-                        subtitleColor = if (simMissing(sims, settings)) h.redText else null)
-                }
+                HcDivider()
+                HcRow("SIMs to upload", simSummary(sims, settings), onClick = { open(Sub.SIMS) },
+                    subtitleColor = if (sims.isEmpty() || simMissing(sims, settings)) h.redText else null)
                 HcDivider()
                 val found = s.folders.count { it.second }
                 HcRow("Recording folders", if (found == 0) "No recording folder found yet" else "$found folder${if (found > 1) "s" else ""} found",
@@ -305,18 +301,6 @@ private fun Main(
             text = { Text("Call recordings stay on this phone and upload again after you sign back in.") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text("Sign out", color = h.red) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel", color = h.text2) } },
-        )
-    }
-    if (confirmBackfill) {
-        AlertDialog(
-            onDismissRequest = { confirmBackfill = false },
-            title = { Text("Upload older recordings?") },
-            text = {
-                Text("Every existing call recording in the folders found on this phone will be uploaded. This can use a lot of data." +
-                    if (sync.deleteAfterUpload) "\n\nEach one is then deleted from the phone once the server confirms it stored it." else "")
-            },
-            confirmButton = { TextButton(onClick = { confirmBackfill = false; sync.uploadOlder() }) { Text("Upload all", color = h.red) } },
-            dismissButton = { TextButton(onClick = { confirmBackfill = false }) { Text("Cancel", color = h.text2) } },
         )
     }
 }

@@ -42,7 +42,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     db.markMissing(entry.key)
                     continue
                 }
+                // Recorded before this app version was installed: never uploaded, left on the phone.
+                if (entry.modified < settings.syncFromMillis) {
+                    db.markSkipped(entry.key, "Not uploaded: recorded before the app was installed or updated")
+                    continue
+                }
                 val call = CallLogLookup.find(ctx, entry.modified)
+                // Folders the user added can hold other audio (voice notes, music, videos): from those,
+                // only files that match a call in the call log go up.
+                if (call == null && Perms.hasCallLog(ctx) && RecordingSources.onlyInCustomFolder(entry.path, settings)) {
+                    db.markSkipped(entry.key, "Not uploaded: no matching call in the call log")
+                    Log.i(TAG, "Skipped ${entry.name}: not a call recording")
+                    continue
+                }
                 // Dual-SIM phones: only the SIM(s) the user picked (Profile & settings > SIMs to upload).
                 val sim = SimChoice.decide(ctx, call)
                 if (sim is SimChoice.Decision.Skip) {

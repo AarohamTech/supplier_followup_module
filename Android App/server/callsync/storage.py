@@ -46,6 +46,17 @@ def safe_dirname(text: str, fallback: str) -> str:
     return text[:64] or fallback
 
 
+def user_dirname(identity) -> str:
+    """Folder for a user's recordings: their H-Connect username (e.g. "VIJAY1"); accounts without
+    one (email sign-in) get name + user id ("Aniruddha_371"); uploads with the old shared token
+    (no user) go to "no_user"."""
+    if identity is None:
+        return "no_user"
+    return (safe_dirname(identity.username, "")
+            or safe_dirname(f"{identity.full_name or 'user'}_{identity.user_id}", "")
+            or "no_user")
+
+
 def parse_time(value):
     if not value:
         return None
@@ -240,11 +251,9 @@ class Store:
                 _remove(meta_tmp)
                 return self._duplicate_receipt(*row)
 
-            device_dir = safe_dirname(
-                f"{fields.get('device_model', '')}_{fields.get('device_id', '')[:8]}", "unknown_device"
-            )
+            user_dir = user_dirname(identity)
             recorded = parse_time(fields.get("recorded_at")) or datetime.now().astimezone()
-            folder = os.path.join(self.dir, device_dir, recorded.strftime("%Y-%m-%d"))
+            folder = os.path.join(self.dir, user_dir, recorded.strftime("%Y-%m-%d"))
             new_dirs = _makedirs(folder)
 
             name = safe_filename(fields.get("file_name") or file_info["name"])

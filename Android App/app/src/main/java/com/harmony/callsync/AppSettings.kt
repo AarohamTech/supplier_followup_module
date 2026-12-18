@@ -30,14 +30,22 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putBoolean("number_hint_asked", value) }
 
     /**
-     * Dual-SIM phones: upload only calls on this SIM (its subscription id); null = both SIMs.
-     * See [SimChoice].
+     * The SIMs whose calls are uploaded (subscription ids, which stay with the SIM card even if it
+     * moves slot); null = every SIM. See [SimChoice]. 1.7.3 stored a single id under "sim_filter".
      */
-    var simFilter: Int?
-        get() = prefs.getInt(KEY_SIM_FILTER, -1).takeIf { it >= 0 }
-        set(value) = prefs.edit { if (value == null) remove(KEY_SIM_FILTER) else putInt(KEY_SIM_FILTER, value) }
+    var simFilterIds: Set<Int>?
+        get() {
+            prefs.getString(KEY_SIM_FILTER_IDS, null)?.let { s ->
+                return s.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet().ifEmpty { null }
+            }
+            return prefs.getInt(KEY_SIM_FILTER, -1).takeIf { it >= 0 }?.let { setOf(it) }
+        }
+        set(value) = prefs.edit {
+            remove(KEY_SIM_FILTER)
+            if (value.isNullOrEmpty()) remove(KEY_SIM_FILTER_IDS) else putString(KEY_SIM_FILTER_IDS, value.sorted().joinToString(","))
+        }
 
-    /** What the picked SIM was called when chosen ("SIM 1 · Jio"), shown if it's later removed. */
+    /** What the picked SIMs were called when chosen ("SIM 1 · Jio"), shown if they're later removed. */
     var simFilterLabel: String
         get() = prefs.getString("sim_filter_label", "").orEmpty()
         set(value) = prefs.edit { putString("sim_filter_label", value) }
@@ -56,24 +64,30 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
     /**
-     * Only recordings modified at or after this time are picked up. Defaults to the first time
-     * the app ran, so a fresh install does not upload the phone's entire recording history.
+     * Only recordings made at or after this time are uploaded: the moment this app was installed
+     * or last updated ([markInstallOrUpdate]). Older recordings on the phone are never uploaded.
      */
-    var syncFromMillis: Long
+    val syncFromMillis: Long
         get() {
-            if (!prefs.contains(KEY_SYNC_FROM)) {
-                prefs.edit { putLong(KEY_SYNC_FROM, System.currentTimeMillis()) }
+            if (!prefs.contains(KEY_SYNC_FROM)) prefs.edit { putLong(KEY_SYNC_FROM, System.currentTimeMillis()) }
+            // 1.7.x and earlier could set 0 ("upload older recordings"): no longer allowed.
+            return prefs.getLong(KEY_SYNC_FROM, 0L).takeIf { it > 0L } ?: System.currentTimeMillis().also { now ->
+                prefs.edit { putLong(KEY_SYNC_FROM, now) }
             }
-            return prefs.getLong(KEY_SYNC_FROM, 0L)
         }
-        set(value) = prefs.edit { putLong(KEY_SYNC_FROM, value) }
+
+    /** Called at every app start: a fresh install or a new version moves the cut-off to now. */
+    fun markInstallOrUpdate(versionCode: Long) {
+        if (prefs.getLong(KEY_CUTOFF_VERSION, -1L) == versionCode && prefs.getLong(KEY_SYNC_FROM, 0L) > 0L) return
+        prefs.edit { putLong(KEY_SYNC_FROM, System.currentTimeMillis()); putLong(KEY_CUTOFF_VERSION, versionCode) }
+    }
 
     /** Extra folders (relative to internal storage root), e.g. "MyDialer/Recordings". */
     var customFolders: List<String>
         get() = prefs.getString(KEY_FOLDERS, "").orEmpty()
             .split('\n').map { it.trim() }.filter { it.isNotEmpty() }
         set(value) = prefs.edit {
-            putString(KEY_FOLDERS, value.map { it.trim().trim('/') }.filter { it.isNotEmpty() }.distinct().joinToString("\n"))
+            putString(KEY_FOLDERS, value.map { it.trim().trim('/') }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString("\n"))
         }
 
     /**
@@ -150,8 +164,10 @@ class AppSettings(context: Context) {
         const val KEY_TOKEN = "auth_token"
         const val KEY_ENABLED = "monitoring_enabled"
         const val KEY_SYNC_FROM = "sync_from_millis"
+        const val KEY_CUTOFF_VERSION = "sync_from_version"
         const val KEY_FOLDERS = "custom_folders"
         const val KEY_THEME = "theme_mode"
         const val KEY_SIM_FILTER = "sim_filter"
+        const val KEY_SIM_FILTER_IDS = "sim_filter_ids"
     }
 }

@@ -17,8 +17,8 @@ class RecordingScanner(context: Context) {
         var stillWriting = 0
 
         for (folder in RecordingSources.existingFolders(settings)) {
-            folder.walkTopDown().maxDepth(3)
-                .filter { it.isFile && RecordingSources.isAudio(it) && it.length() > 0 && it.lastModified() >= since }
+            RecordingSources.audioFilesIn(folder)
+                .filter { it.lastModified() >= since }
                 .forEach { file ->
                     // The dialer may still be finalising the file right after the call ends.
                     if (now - file.lastModified() < STABLE_AFTER_MS) {

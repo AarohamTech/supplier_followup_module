@@ -113,7 +113,7 @@ internal class SyncState(
     var monitoring by mutableStateOf(settings.monitoringEnabled)
     var deleteAfterUpload by mutableStateOf(settings.deleteAfterUpload)
     var customFolders by mutableStateOf(settings.customFolders)
-    var syncFrom by mutableStateOf(settings.syncFromMillis)
+    val syncFrom: Long get() = settings.syncFromMillis
     var snapshot by mutableStateOf(Snapshot())
 
     /** What still blocks automatic uploads. */
@@ -154,9 +154,13 @@ internal class SyncState(
         say(if (on) "Recordings will be removed from the phone after a confirmed upload" else "Recordings will be kept on the phone")
     }
 
-    fun addFolder(folder: String) {
+    /** Adds a folder (typed or picked); returns the cleaned path, or null if it wasn't usable. */
+    fun addFolder(input: String): String? {
+        val folder = RecordingSources.normaliseFolder(input) ?: return null
         settings.customFolders = settings.customFolders + folder
         customFolders = settings.customFolders; refresh()
+        SyncScheduler.syncNow(ctx)      // new recordings in it go up straight away
+        return folder
     }
 
     fun removeFolder(folder: String) {
@@ -169,13 +173,6 @@ internal class SyncState(
     fun retryFailed() {
         scope.launch(Dispatchers.IO) { UploadDb.get(ctx).resetFailed() }
         SyncScheduler.syncNow(ctx); say("Retrying failed uploads")
-    }
-
-    fun uploadOlder() {
-        settings.syncFromMillis = 0L
-        syncFrom = 0L
-        SyncScheduler.syncNow(ctx); refresh()
-        say("Uploading older recordings")
     }
 }
 
