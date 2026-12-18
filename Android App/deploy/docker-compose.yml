@@ -1,0 +1,109 @@
+# Call Recording Sync: every service in its own container, talking over HTTP on a private network.
+#
+#   phone ──► upload-api :8090 (the only port open to the network)
+#                 ▲ /internal/v1/uploads (service token)
+#   pipeline :8400 ──► asr-api :8100 (GPU)  ──► sentiment-api :8200 (CPU) + analysis-api :8300 (Claude)
+#
+#   cd ~/stack/deploy && docker compose up -d --build
+#   docker compose ps          docker compose logs -f pipeline
+#
+# Settings and secrets come from .env next to this file (chmod 600, never in the repository);
+# see .env.example. Each secret is handed only to the service that needs it.
+name: callsync
+
+x-defaults: &defaults
+  restart: unless-stopped
+  networks: [backend]
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+services:
+  upload-api:
+    <<: *defaults
+    build: ../server
+    image: callsync/upload-api:latest
+    ports:
+      - "8090:8090"                      # phones (LAN / Tailscale / tunnel)
+    volumes:
+      - ${UPLOAD_DATA}:/data             # recordings, index.db, releases
+    environment:
+      CALLSYNC_SERVICE_TOKEN: ${SERVICE_TOKEN}
+      CALLSYNC_HCONNECT_URL: ${HCONNECT_URL:-https://h-connect.harmonytech.in}
+      CALLSYNC_ALLOW_SHARED_TOKEN: ${ALLOW_SHARED_TOKEN:-1}
+      CALLSYNC_PIPELINE_URL: http://pipeline:8400      # the app's Calls page reads results from here
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    stop_grace_period: 90s               # uploads in progress finish
+
+  asr-api:
+    <<: *defaults
+    build: ../asr
+    image: callsync/asr-api:latest
+    ports:
+      - "127.0.0.1:8100:8100"            # this machine only (debugging)
+    volumes:
+      - ${ASR_MODELS}:/models:ro
+    environment:
+      CALLASR_API_TOKEN: ${SERVICE_TOKEN}
+      # The GPU is shared with the detector services (harmony-modelsvc*, ~4 GB). Speaker separation (small)
+      # runs on the GPU; the Marathi model (large) stays on the CPU, where it is fast enough. "auto" = GPU.
+      CALLASR_ASR_DEVICE: ${CALLASR_ASR_DEVICE:-cpu}
+      OMP_NUM_THREADS: "12"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - {driver: nvidia, count: 1, capabilities: [gpu]}
+    stop_grace_period: 120s
+
+  sentiment-api:
+    <<: *defaults
+    build: ../services/sentiment
+    image: callsync/sentiment-api:latest
+    environment:
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      SENTIMENT_THREADS: "4"
+
+  analysis-api:
+    <<: *defaults
+    build: ../services/analysis
+    image: callsync/analysis-api:latest
+    environment:
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+
+  pipeline:
+    <<: *defaults
+    build: ../services/pipeline
+    image: callsync/pipeline:latest
+    ports:
+      - "127.0.0.1:8400:8400"            # results API, this machine only
+    volumes:
+      - ${PIPELINE_DATA}:/data
+    environment:
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      UPLOAD_API_URL: http://upload-api:8090
+      ASR_API_URL: http://asr-api:8100
+      SENTIMENT_API_URL: http://sentiment-api:8200
+      ANALYSIS_API_URL: http://analysis-api:8300
+      # H-Connect bridge: one PUT per call (docs/hconnect-calls-bridge.md). Empty = calls wait in the queue.
+      HCONNECT_BRIDGE_URL: ${HCONNECT_BRIDGE_URL:-}
+      HCONNECT_BRIDGE_SECRET: ${HCONNECT_BRIDGE_SECRET:-}
+    depends_on: [upload-api, asr-api, sentiment-api, analysis-api]
+    stop_grace_period: 180s              # the step in progress finishes
+
+  # Public HTTPS for phones without Tailscale: https://callsync.aaroham.cloud -> upload-api:8090.
+  # The hostname is set in the Cloudflare dashboard (tunnel "callsync-upload"); /internal/* refuses
+  # anything that arrives through Cloudflare.
+  cloudflared:
+    <<: *defaults
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    depends_on: [upload-api]
+
+networks:
+  backend: {}

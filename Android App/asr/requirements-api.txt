@@ -1,0 +1,5 @@
+# extra packages for the HTTP API (python -m callasr serve) and its client in the worker
+fastapi
+uvicorn[standard]
+python-multipart
+httpx

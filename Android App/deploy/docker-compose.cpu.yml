@@ -1,0 +1,17 @@
+# Run transcription on the CPU while the GPU is busy with other work (e.g. ML training).
+#
+#   cd ~/stack/deploy && docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build asr-api
+#
+# Back to the GPU later (one command, no file changes):
+#   cd ~/stack/deploy && docker compose up -d --build asr-api
+services:
+  asr-api:
+    deploy:
+      resources:
+        reservations: !reset {}          # no GPU requested
+        limits:
+          cpus: "12"                     # leave the other 16 cores to the training and the other services
+    cpu_shares: 256                      # lower priority than the default 1024 when the CPU is contended
+    environment:
+      CUDA_VISIBLE_DEVICES: ""           # torch and ONNX Runtime stay off the GPU even if one is visible
+      OMP_NUM_THREADS: "12"
