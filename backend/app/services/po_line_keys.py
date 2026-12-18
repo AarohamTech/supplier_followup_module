@@ -9,12 +9,17 @@ RefTrnNo               required                     required
 CustMaterialCode       required                     required
 PoRefTrnNo             null                         required
 PoMaterialCode         null                         required
+TrnNo                  as in the feed (optional)    as in the feed (optional)
 =====================  ===========================  ======================
 
 The CRM desk feed (GetPendingUserDesk) carries all four; it sends ``0`` / ``""``
 for the PO fields while the PO is not generated, which we store and send as
 null. They are kept on ``ProcurementRecord`` as ``ref_trn_no``,
 ``cust_material_code``, ``po_trn_no`` and ``po_material_code``.
+
+``TrnNo`` is the desk feed's own transaction number. It is not a column: it is
+read from the stored raw desk row (``crm_raw``), sent as-is, and never blocks a
+request when it is missing.
 """
 from __future__ import annotations
 
@@ -73,8 +78,14 @@ def cancel_level(rec: ProcurementRecord) -> str:
     return INDENT if status == NOT_GENERATED else PO
 
 
+def trn_no(rec: ProcurementRecord) -> str | None:
+    """The desk feed's ``TrnNo`` for ``rec``, from the stored raw row."""
+    raw = rec.crm_raw if isinstance(rec.crm_raw, dict) else {}
+    return to_trn(raw.get("TrnNo"))
+
+
 def line_keys(rec: ProcurementRecord) -> dict[str, Any]:
-    """The four ERP line keys and the cancel level for ``rec``.
+    """The four ERP line keys, the cancel level and the desk ``TrnNo`` for ``rec``.
 
     Stored columns win; rows not backfilled yet fall back to the raw desk row,
     and RefTrnNo to the customer-order number kept in ``po_no``."""
@@ -85,6 +96,7 @@ def line_keys(rec: ProcurementRecord) -> dict[str, Any]:
         ref = to_trn(rec.po_no)
     out = {
         "CancelLevel": level,
+        "TrnNo": trn_no(rec),
         "RefTrnNo": ref,
         "CustMaterialCode": to_code(rec.cust_material_code) or to_code(raw.get("CustMaterialCode")),
         "PoRefTrnNo": to_trn(rec.po_trn_no) or to_trn(raw.get("PoRefTrnNo")),

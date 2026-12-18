@@ -76,9 +76,25 @@ class CreateTests(unittest.TestCase):
             rid = pcs.create_cancel_request(db, line_ids=[r.id], created_by="E1", remark="x")["request_id"]
             line = _sent_line(db, rid)
         self.assertEqual({k: line[k] for k in pcs.LINE_KEY_FIELDS}, {
-            "CancelLevel": "PO", "RefTrnNo": "118262770111010000", "CustMaterialCode": 1010337409,
+            "CancelLevel": "PO", "TrnNo": None, "RefTrnNo": "118262770111010000",
+            "CustMaterialCode": 1010337409,
             "PoRefTrnNo": "102262770111004959", "PoMaterialCode": 1010388528,
         })
+
+    def test_trn_no_is_sent_from_the_desk_row(self):
+        with _temp_db() as db:
+            r = _line(db, crm_raw={"TrnNo": "102262770111004959"})
+            ng = _not_generated(db, crm_raw={"TrnNo": 0})
+            rid = pcs.create_cancel_request(db, line_ids=[r.id], created_by="E1", remark="x")["request_id"]
+            ng_rid = pcs.create_cancel_request(db, line_ids=[ng.id], created_by="E1", remark="x")["request_id"]
+            self.assertEqual(_sent_line(db, rid)["TrnNo"], "102262770111004959")
+            self.assertIsNone(_sent_line(db, ng_rid)["TrnNo"])  # 0 in the feed: null, not "0"
+
+    def test_missing_trn_no_does_not_block_the_request(self):
+        with _temp_db() as db:
+            r = _line(db, crm_raw=None)
+            rid = pcs.create_cancel_request(db, line_ids=[r.id], created_by="E1", remark="x")["request_id"]
+            self.assertIsNone(_sent_line(db, rid)["TrnNo"])
 
     def test_not_generated_line_is_allowed_as_indent_with_null_po_fields(self):
         with _temp_db() as db:
@@ -148,6 +164,24 @@ class FreezeAndResendTests(unittest.TestCase):
             pcs.resend_cancel_request(db, "HC-CXL-20261213-00022")  # ERP not configured: not sent
             req = pcs.get_request(db, "HC-CXL-20261213-00022")
         self.assertEqual(req.line_keys[str(r.id)]["CustMaterialCode"], 1010337409)
+
+    def test_trn_no_is_frozen_with_the_keys(self):
+        with _temp_db() as db:
+            r = _line(db, crm_raw={"TrnNo": "102262770111004959"})
+            rid = pcs.create_cancel_request(db, line_ids=[r.id], created_by="E1", remark="x")["request_id"]
+            r.crm_raw = {"TrnNo": "999"}  # a later feed row must not change a resend
+            db.commit()
+            self.assertEqual(_sent_line(db, rid)["TrnNo"], "102262770111004959")
+
+    def test_keys_frozen_before_trn_no_read_it_from_the_desk_row(self):
+        with _temp_db() as db:
+            r = _line(db, crm_raw={"TrnNo": "102262770111004959"})
+            rid = pcs.create_cancel_request(db, line_ids=[r.id], created_by="E1", remark="x")["request_id"]
+            req = pcs.get_request(db, rid)
+            old = {k: {kk: vv for kk, vv in v.items() if kk != "TrnNo"} for k, v in req.line_keys.items()}
+            req.line_keys = old
+            db.commit()
+            self.assertEqual(_sent_line(db, rid)["TrnNo"], "102262770111004959")
 
 
 class _Resp:
