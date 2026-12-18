@@ -56,15 +56,22 @@ class BridgeCall(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     # The PO this call was about, linked by a person from the phone app
-    # (`POST /api/me/calls/{id}/link-po`). Never set by the callsync push, so
-    # a resend of the call keeps it. `supplier_po_no` form, as on tasks.
+    # (`POST /api/me/calls/{id}/link-po`), or filled automatically from a PO
+    # number the call mentions when nobody linked one (`po_linked_by_user_id`
+    # NULL then). A push never replaces a link that is already there.
+    # `supplier_po_no` form, as on tasks.
     po_number: Mapped[str | None] = mapped_column(String(64), index=True)
     supplier_name: Mapped[str | None] = mapped_column(String(255))
     po_linked_by_user_id: Mapped[int | None] = mapped_column(Integer)
     po_linked_at: Mapped[datetime | None] = mapped_column(DateTime)
 
-    # AI analysis (English) and Marathi sentiment.
+    # AI analysis (English) and Marathi sentiment. `title`, `summary_points`
+    # and `decisions` are the HELI-style summary (a 5-8 word title, 3-6
+    # bullets, what was agreed); older pushes only carry `summary`.
+    title: Mapped[str | None] = mapped_column(String(200))
     summary: Mapped[str | None] = mapped_column(Text)
+    summary_points: Mapped[list | None] = mapped_column(JSON)
+    decisions: Mapped[list | None] = mapped_column(JSON)
     contact_mood: Mapped[str | None] = mapped_column(String(16), index=True)
     complaint: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     escalation_risk: Mapped[str | None] = mapped_column(String(8), index=True)
@@ -75,6 +82,10 @@ class BridgeCall(Base):
     transcript_language: Mapped[str | None] = mapped_column(String(8))
     transcript_text: Mapped[str | None] = mapped_column(Text)
     transcript_truncated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The conversation split by voice: [{speaker, role, start, end, text,
+    # text_en}] in time order (HCONNECT_SPEAKER_TURNS.md). NULL / [] when the
+    # call was not split; the transcript text is shown then.
+    transcript_turns: Mapped[list | None] = mapped_column(JSON)
 
     # The task list exactly as last received, keyed by the task's external_ref.
     # Used to tell whether a person has edited a task since: if its title etc.

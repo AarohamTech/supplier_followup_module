@@ -33,6 +33,7 @@ RAW = {
     "PoLongName": "VEDANT TOOLS PVT LTD", "PoStatus": "APPROVED", "Quantity": 1800,
     "LongName": "SHRIRAM FOUNDRY PVT LTD - DEWAS", "RefTrnNo": "119262770111000130",
     "DocType": "PO", "PoAmendNo": 0, "SomeUnmappedField": "kept verbatim",
+    "CustMaterialCode": 1011313343, "PoMaterialCode": 1011325383,
 }
 
 CFG = CrmConfig(base_url="http://crm.test:8599/", desk_id="102", login_email="u@x",

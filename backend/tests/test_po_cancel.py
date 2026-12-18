@@ -30,10 +30,13 @@ def _temp_db():
             engine.dispose()
 
 
-def _po(db, *, crm, po="PO9", supplier="Acme", owner="E1", po_status="APPROVED"):
+def _po(db, *, crm, po="PO9", supplier="Acme", owner="E1", po_status="APPROVED", keys=True):
+    # keys: the ERP line keys every cancellable line needs (po_line_keys.py).
+    codes = dict(ref_trn_no=f"119{abs(hash(crm)) % 10**9}", cust_material_code=1010000001,
+                 po_trn_no=f"102{abs(hash(crm)) % 10**9}", po_material_code=1010000002) if keys else {}
     r = ProcurementRecord(
         crm_no=crm, material_name=f"M-{crm}", supplier_po_no=po, supplier_name=supplier,
-        owner_emp_code=owner, po_status=po_status,
+        owner_emp_code=owner, po_status=po_status, **codes,
     )
     db.add(r)
     db.commit()
@@ -81,7 +84,7 @@ class CreateRequestTests(unittest.TestCase):
             lines = body["Lines"]
             self.assertEqual(sorted(ln["LineId"] for ln in lines), sorted([a1.id, b1.id]))
             for ln in lines:
-                for key in pcs.REQUIRED_LINE_KEYS:
+                for key in pcs.LINE_KEY_FIELDS:
                     self.assertIn(key, ln)
             self.assertEqual(db.get(PoCancelRequest, req.id).send_attempts, attempts)
             with self.assertRaises(pcs.CancelRequestError) as ctx:
@@ -102,7 +105,7 @@ class CreateRequestTests(unittest.TestCase):
             self.assertEqual(pending["total"], 2)
             self.assertEqual({ln["RequestId"] for ln in pending["lines"]}, {r1["request_id"]})
             ln = pending["lines"][0]
-            for key in ("RequestId", "PoNo", "LineId", "Remark", "Status", *pcs.REQUIRED_LINE_KEYS):
+            for key in ("RequestId", "PoNo", "LineId", "Remark", "Status", *pcs.LINE_KEY_FIELDS):
                 self.assertIn(key, ln)
             self.assertNotIn("CrmFields", ln)
             self.assertNotIn("Pos", ln)
@@ -128,12 +131,13 @@ class CreateRequestTests(unittest.TestCase):
     def test_blocked_lines_reject_the_whole_request(self):
         with _temp_db() as db:
             ok = _po(db, crm="OK")
-            not_gen = _po(db, crm="NG", po_status="NOT GENERATED")
+            no_codes = _po(db, crm="NC", keys=False)
             with self.assertRaises(pcs.CancelRequestError) as ctx:
-                pcs.create_cancel_request(db, line_ids=[ok.id, not_gen.id], created_by="E1", remark="x")
+                pcs.create_cancel_request(db, line_ids=[ok.id, no_codes.id], created_by="E1", remark="x")
             self.assertEqual(ctx.exception.status, 409)
-            self.assertEqual(ctx.exception.lines[0]["reason"], "PO not generated yet")
-            self.assertEqual(_status(db), {"OK": None, "NG": None})  # nothing marked
+            self.assertIn("missing RefTrnNo, CustMaterialCode, PoRefTrnNo, PoMaterialCode",
+                          ctx.exception.lines[0]["reason"])
+            self.assertEqual(_status(db), {"OK": None, "NC": None})  # nothing marked
 
     def test_pending_line_cannot_be_requested_twice(self):
         with _temp_db() as db:

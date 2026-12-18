@@ -31,6 +31,10 @@ class PoCancelRequest(Base):
     remark: Mapped[str | None] = mapped_column(String(500))
     # ProcurementRecord ids in this request (soft references).
     line_ids: Mapped[list | None] = mapped_column(JSON)
+    # ERP line keys per line, frozen when the request is raised so a resend
+    # sends the same values even after the line leaves the CRM feed:
+    # {"<LineId>": {"CancelLevel", "RefTrnNo", "CustMaterialCode", "PoRefTrnNo", "PoMaterialCode"}}
+    line_keys: Mapped[dict | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False)
 
     send_status: Mapped[str | None] = mapped_column(String(16))

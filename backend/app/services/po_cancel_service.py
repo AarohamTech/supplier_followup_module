@@ -12,7 +12,10 @@
 The request body is ``{"Lines": [...]}``: one flat entry per material line with
 the request fields (RequestId, Remark ...), the PO fields (PoNo, CancelType ...)
 and the line fields (``LineId`` - our ProcurementRecord id, echoed back by the
-ERP - and the ERP's matching keys CustMaterialCode, PoMaterialCode, RefTrnNo).
+ERP - plus ``CancelLevel`` and the ERP line keys RefTrnNo, CustMaterialCode,
+PoRefTrnNo, PoMaterialCode; see :mod:`po_line_keys` for which are required).
+A line missing a required key is never sent. The keys are frozen on the request
+when it is raised, so a resend sends the same values.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from sqlalchemy.orm import Session
 from ..core.config import settings
 from ..models.po_cancel_request import PoCancelRequest
 from ..models.procurement import ProcurementRecord
+from .po_line_keys import line_keys, missing_keys
 from .po_open_lines import is_open_line
 
 log = logging.getLogger(__name__)
@@ -37,10 +41,6 @@ APPROVED = "APPROVED"
 DECISIONS = (APPROVED, REJECTED)
 MAX_LINES = 500
 REQUEST_PREFIX = "HC-CXL"
-# PO statuses with no generated PO behind the line: nothing to cancel in the ERP.
-_NO_PO_STATUSES = {"NOT GENERATED"}
-
-
 class CancelRequestError(Exception):
     """A request the caller must fix. ``status`` is the HTTP status to return."""
 
@@ -77,11 +77,16 @@ def why_not_cancellable(rec: ProcurementRecord) -> str | None:
         return f"already pending cancellation ({rec.cancel_request_id or 'earlier request'})"
     if status == CANCELLED:
         return "already cancelled"
-    if _up(rec.po_status) in _NO_PO_STATUSES:
-        return "PO not generated yet"
     if not is_open_line(rec):
         return "line is closed"
-    return None
+    return _missing_reason(line_keys(rec))
+
+
+def _missing_reason(keys: dict[str, Any]) -> str | None:
+    missing = missing_keys(keys)
+    if not missing:
+        return None
+    return f"missing {', '.join(missing)} (needed by the ERP to find the line)"
 
 
 def _line_label(rec: ProcurementRecord) -> dict[str, Any]:
@@ -150,6 +155,7 @@ def create_cancel_request(
         created_by_name=_clip(created_by_name, 255),
         remark=remark,
         line_ids=ids,
+        line_keys={str(i): line_keys(by_id[i]) for i in ids},
         status="OPEN",
     )
     db.add(req)
@@ -191,7 +197,29 @@ def resend_cancel_request(db: Session, request_id: str) -> dict[str, Any]:
     ]
     if not rows:
         raise CancelRequestError(409, "No line of this request is still pending")
+    keys = _freeze_keys(db, req, rows)
+    blocked = [
+        {**_line_label(r), "reason": reason}
+        for r in rows if (reason := _missing_reason(keys[str(r.id)]))
+    ]
+    if blocked:
+        raise CancelRequestError(409, "Some lines are missing the keys the ERP needs", blocked)
     return {"request_id": req.request_id, "external": send_cancel_request(db, req, rows)}
+
+
+def _freeze_keys(db: Session, req: PoCancelRequest, rows: list[ProcurementRecord]) -> dict[str, Any]:
+    """The request's frozen line keys, adding any line not frozen yet (requests
+    raised before keys were frozen) from its current values."""
+    keys = dict(req.line_keys or {})
+    added = False
+    for r in rows:
+        if str(r.id) not in keys:
+            keys[str(r.id)] = line_keys(r)
+            added = True
+    if added:
+        req.line_keys = keys
+        db.commit()
+    return keys
 
 
 def preview_erp_payload(db: Session, request_id: str) -> dict[str, Any]:
@@ -358,11 +386,32 @@ def send_cancel_request(
 
 
 def _erp_request_no(body: Any) -> str | None:
+    """``ErpRequestNo`` at the top level or inside ``data`` (the ERP's envelope:
+    ``{"data": {"ErpRequestNo": ...}, "success": true, "message": ...}``).
+    0 means the ERP assigned none."""
     if not isinstance(body, dict):
         return None
-    for k, v in body.items():
-        if k.lower() == "erprequestno" and v not in (None, ""):
+    for scope in (body, _ci(body, "data")):
+        if not isinstance(scope, dict):
+            continue
+        v = _ci(scope, "erprequestno")
+        if v not in (None, "", 0, "0"):
             return str(v)[:64]
+    return None
+
+
+def _ci(d: dict, key: str) -> Any:
+    """Case-insensitive dict lookup."""
+    for k, v in d.items():
+        if isinstance(k, str) and k.lower() == key:
+            return v
+    return None
+
+
+def _erp_refused(body: Any) -> str | None:
+    """The ERP's reason when a 2xx reply says ``"success": false``."""
+    if isinstance(body, dict) and _ci(body, "success") is False:
+        return str(_ci(body, "message") or "ERP replied success=false")[:300]
     return None
 
 
@@ -407,14 +456,15 @@ def _post_to_erp(db: Session, req: PoCancelRequest, rows: list[ProcurementRecord
             body: Any = resp.json()
         except ValueError:
             body = (resp.text or "")[:500]
-        ok = 200 <= resp.status_code < 300
+        refused = _erp_refused(body) if 200 <= resp.status_code < 300 else None
+        ok = 200 <= resp.status_code < 300 and refused is None
         (log.info if ok else log.warning)(
             "PO cancel request %s -> %s HTTP %s (lines=%d)",
             req.request_id, url, resp.status_code, len(rows),
         )
         out = {**base, "raised": ok, "status_code": resp.status_code, "response": body}
         if not ok:
-            out["reason"] = f"ERP returned HTTP {resp.status_code}"
+            out["reason"] = f"ERP refused: {refused}" if refused else f"ERP returned HTTP {resp.status_code}"
         return out
     except Exception as exc:  # noqa: BLE001
         log.exception("PO cancel request %s to %s failed", req.request_id, url)
@@ -484,32 +534,22 @@ def crm_fields_for(rec: ProcurementRecord) -> dict[str, Any]:
     }
 
 
-# Line keys the ERP needs to locate a material line. Always sent as explicit line
-# fields (CRM names), taken from the stored desk record. ``RefTrnNo`` is the
-# customer-order transaction number.
-REQUIRED_LINE_KEYS = ("CustMaterialCode", "PoMaterialCode", "RefTrnNo")
+# Line fields that let the ERP find the material line (po_line_keys.py).
+LINE_KEY_FIELDS = ("CancelLevel", "RefTrnNo", "CustMaterialCode", "PoRefTrnNo", "PoMaterialCode")
 
 
-def _required_line_fields(rec: ProcurementRecord, crm_fields: dict[str, Any]) -> dict[str, Any]:
-    out = {k: crm_fields.get(k) for k in REQUIRED_LINE_KEYS}
-    # PoMaterialCode is 0 in the feed while the PO is not generated yet.
-    if out["PoMaterialCode"] in (0, "0", ""):
-        out["PoMaterialCode"] = None
-    if out["RefTrnNo"] is not None:
-        out["RefTrnNo"] = str(out["RefTrnNo"])
-    missing = [k for k, v in out.items() if v in (None, "")]
+def _line_payload(r: ProcurementRecord, keys: dict[str, Any] | None = None) -> dict[str, Any]:
+    keys = keys or line_keys(r)
+    missing = missing_keys(keys)
     if missing:
-        log.warning(
-            "PO cancel: line %s (po=%s) is missing %s; the ERP may not find it",
-            rec.id, rec.supplier_po_no, ", ".join(missing),
-        )
-    return out
-
-
-def _line_payload(r: ProcurementRecord) -> dict[str, Any]:
+        log.warning("PO cancel: line %s (po=%s) is missing %s", r.id, r.supplier_po_no, ", ".join(missing))
     return {
         "LineId": r.id,
-        **_required_line_fields(r, crm_fields_for(r)),
+        "CancelLevel": keys.get("CancelLevel"),
+        "RefTrnNo": keys.get("RefTrnNo"),
+        "CustMaterialCode": keys.get("CustMaterialCode"),
+        "PoRefTrnNo": keys.get("PoRefTrnNo"),
+        "PoMaterialCode": keys.get("PoMaterialCode"),
         "MaterialName": r.material_name,
         "Uom": r.uom,
         "Qty": _num(r.qty),
@@ -554,6 +594,7 @@ def build_cancel_payload(
         "CreatedAt": created.replace(microsecond=0).isoformat() + "Z",
         "Remark": req.remark,
     }
+    frozen = req.line_keys or {}
     groups: dict[tuple[str, str], list[ProcurementRecord]] = {}
     for r in rows:
         groups.setdefault(_po_key(r), []).append(r)
@@ -563,17 +604,15 @@ def build_cancel_payload(
         first = lines[0]
         sent = {r.id for r in lines}
         full = _open_line_ids_of_po(db, first.supplier_po_no, first.supplier_name) <= sent
-        trn = next((r.po_trn_no for r in lines if r.po_trn_no), None)
         po = {
             "PoNo": first.supplier_po_no,
             "PoShortRefTrnNo": next((r.po_short_ref for r in lines if r.po_short_ref), None),
-            "PoRefTrnNo": str(trn) if trn is not None else None,
             "SupplierName": first.supplier_name,
             "PoDate": _date_iso(first.supplier_date),
             "CancelType": "FULL" if full else "PARTIAL",
         }
         for r in lines:
-            line = {**head, **po, **_line_payload(r)}
+            line = {**head, **po, **_line_payload(r, frozen.get(str(r.id)))}
             if include_crm_fields:
                 line["CrmFields"] = crm_fields_for(r)
             out.append(line)
@@ -739,6 +778,7 @@ def request_detail(db: Session, request_id: str) -> dict[str, Any] | None:
                 "cancel_decided_by": r.cancel_decided_by,
                 "cancel_decided_at": r.cancel_decided_at,
                 "cancel_decision_remark": r.cancel_decision_remark,
+                "erp_keys": (req.line_keys or {}).get(str(r.id)) or line_keys(r),
             }
             for r in _request_lines(db, req)
         ],

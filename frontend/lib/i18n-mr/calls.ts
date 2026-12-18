@@ -81,4 +81,12 @@ export const MR_CALLS: Record<string, string> = {
     "AI सूचना · कृतीपूर्वी तपासा. हा खरा टास्क आहे याची AI ला खात्री नव्हती.",
   "The AI was not sure this is a real task. Check the call before acting.":
     "हा खरा टास्क आहे याची AI ला खात्री नव्हती. कृतीपूर्वी कॉल तपासा.",
+  Decisions: "निर्णय",
+  "PO {po}": "PO {po}",
+  "Our side": "आपली बाजू",
+  Contact: "संपर्क",
+  "Speaker {label}": "वक्ता {label}",
+  "Transcript language": "उताऱ्याची भाषा",
+  "Speakers separated automatically; may contain mistakes.": "वक्ते आपोआप वेगळे केले आहेत; चुका असू शकतात.",
+  "Translated by AI.": "AI ने भाषांतर केले.",
 };

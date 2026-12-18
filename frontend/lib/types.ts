@@ -2057,6 +2057,8 @@ export interface CallRow {
   direction: "incoming" | "outgoing" | "missed" | null;
   started_at: string | null;
   duration_sec: number | null;
+  /** HELI-style short title (5-8 words); null for older calls. */
+  title?: string | null;
   summary: string | null;
   contact_mood: CallMood | null;
   complaint: boolean;
@@ -2084,9 +2086,27 @@ export interface CallDetail extends CallRow {
   owner_email: string | null;
   received_at: string | null;
   mood_reason: string | null;
-  transcript: { language: string | null; text: string | null; truncated: boolean };
+  transcript: { language: string | null; text: string | null; truncated: boolean; turns?: CallTurn[] };
+  /** 3-6 bullets on what was discussed; [] for older calls (show `summary`). */
+  summary_points?: string[];
+  /** Decisions, numbers and dates agreed. */
+  decisions?: string[];
+  supplier_name?: string | null;
+  po_number?: string | null;
   generated_by: Record<string, unknown> | null;
   tasks: CallTask[];
+}
+
+/** One speaker's turn: who spoke (A, B…), their role, when, and what they said. */
+export interface CallTurn {
+  speaker: string;
+  role: "owner" | "contact" | "other" | "unknown";
+  start: number | null;
+  end: number | null;
+  /** As transcribed (Marathi). */
+  text: string;
+  /** English translation; "" when the call was not translated. */
+  text_en?: string;
 }
 
 export interface CallListResponse {

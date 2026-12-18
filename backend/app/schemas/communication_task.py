@@ -75,6 +75,7 @@ class SourceCallOut(BaseModel):
     contact_name: Optional[str] = None
     phone_number: Optional[str] = None
     started_at: Optional[datetime] = None
+    title: Optional[str] = None
     summary: Optional[str] = None
     contact_mood: Optional[str] = None
     complaint: bool = False

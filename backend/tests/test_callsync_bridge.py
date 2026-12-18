@@ -275,6 +275,105 @@ class CallsyncTests(unittest.TestCase):
         owners = self.client.get("/api/calls/owners").json()
         self.assertEqual({o["id"] for o in owners}, {self.owner.id, self.other.id})
 
+    # ── HELI-style analysis: turns, summary points, linking hints ──────────
+    TURNS = [
+        {"speaker": "A", "role": "owner", "start": 0.0, "end": 2.1, "text": "हॅलो बोला", "text_en": "Hello, go ahead."},
+        {"speaker": "B", "role": "contact", "start": 2.1, "end": 9.4, "text": "वीस बॅग ओल्या होत्या",
+         "text_en": "Twenty bags were wet."},
+    ]
+
+    def heli_body(self, **task_over):
+        b = self.body(title="Wet cement bags replacement",
+                      summary_points=["20 bags arrived wet.", "Replacement promised."],
+                      decisions=["Replace 20 bags by 15 Dec."])
+        b["transcript"]["turns"] = copy.deepcopy(self.TURNS)
+        b["tasks"][0].update(task_over)
+        return b
+
+    def test_turns_title_points_and_decisions_are_stored_and_returned(self):
+        call_id = self.put(self.heli_body()).json()["call_id"]
+        self.as_user = self.owner
+        out = self.client.get(f"/api/calls/{call_id}").json()
+        self.assertEqual(out["title"], "Wet cement bags replacement")
+        self.assertEqual(out["summary_points"], ["20 bags arrived wet.", "Replacement promised."])
+        self.assertEqual(out["decisions"], ["Replace 20 bags by 15 Dec."])
+        turns = out["transcript"]["turns"]
+        self.assertEqual([t["speaker"] for t in turns], ["A", "B"])
+        self.assertEqual(turns[1]["text_en"], "Twenty bags were wet.")
+        self.assertEqual(turns[1]["role"], "contact")
+
+    def test_old_payload_without_new_fields_still_works(self):
+        call_id = self.put(self.body()).json()["call_id"]
+        out = self.client.get(f"/api/calls/{call_id}").json()
+        self.assertEqual(out["transcript"]["turns"], [])
+        self.assertEqual(out["summary_points"], [])
+        self.assertIsNone(out["title"])
+
+    def test_overlong_fields_are_cut_not_rejected(self):
+        b = self.heli_body()
+        b["summary_points"] = ["x" * 900] * 20
+        b["transcript"]["turns"][0]["role"] = "boss"
+        b["tasks"][0]["assignee_hint"] = "y" * 500
+        r = self.put(b)
+        self.assertEqual(r.status_code, 200, r.text)
+        out = self.client.get(f"/api/calls/{r.json()['call_id']}").json()
+        self.assertEqual(len(out["summary_points"]), 8)
+        self.assertLessEqual(len(out["summary_points"][0]), 300)
+        self.assertEqual(out["transcript"]["turns"][0]["role"], "unknown")
+
+    def test_assignee_hint_gives_task_to_named_person_and_owner_watches(self):
+        self.put(self.heli_body(assignee_hint="Other"))
+        t1, t2 = self.tasks()
+        self.assertEqual(t1.assigned_to_user_id, self.other.id)
+        self.assertEqual(t1.watchers, ["Aniruddha K"])
+        self.assertEqual(t2.assigned_to_user_id, self.owner.id)
+
+    def test_ambiguous_or_unknown_assignee_hint_stays_with_owner(self):
+        with self.Session() as db:
+            db.add(User(email="o2@example.com", full_name="Other Two", hashed_password="x",
+                        role="user", is_active=True))
+            db.commit()
+        r = self.put(self.heli_body(assignee_hint="Other"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.tasks()[0].assigned_to_user_id, self.owner.id)
+
+    def test_unknown_assignee_hint_stays_with_owner(self):
+        r = self.put(self.heli_body(assignee_hint="Nobody Here"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.tasks()[0].assigned_to_user_id, self.owner.id)
+        self.assertEqual(self.tasks()[0].watchers, [])
+
+    def test_po_hint_links_task_and_call(self):
+        from app.models.procurement import ProcurementRecord
+        with self.Session() as db:
+            db.add(ProcurementRecord(crm_no="C1", material_name="Cement", supplier_po_no="PO-77",
+                                     supplier_name="Shree Steel"))
+            db.commit()
+        call_id = self.put(self.heli_body(po_hint="po-77")).json()["call_id"]
+        t1 = self.tasks()[0]
+        self.assertEqual((t1.supplier_po_no, t1.supplier_name), ("PO-77", "Shree Steel"))
+        with self.Session() as db:
+            call = db.get(BridgeCall, call_id)
+            self.assertEqual((call.po_number, call.supplier_name), ("PO-77", "Shree Steel"))
+            self.assertIsNone(call.po_linked_by_user_id)
+
+    def test_auto_po_never_replaces_a_person_decision(self):
+        from app.models.procurement import ProcurementRecord
+        with self.Session() as db:
+            db.add(ProcurementRecord(crm_no="C1", material_name="Cement", supplier_po_no="PO-77",
+                                     supplier_name="Shree Steel"))
+            db.commit()
+        call_id = self.put(self.body()).json()["call_id"]
+        with self.Session() as db:  # a person cleared the link in the app
+            call = db.get(BridgeCall, call_id)
+            call.po_linked_by_user_id = self.owner.id
+            db.commit()
+        b = self.heli_body()
+        b["po_hint"] = "PO-77"
+        self.put(b)
+        with self.Session() as db:
+            self.assertIsNone(db.get(BridgeCall, call_id).po_number)
+
 
 if __name__ == "__main__":
     unittest.main()

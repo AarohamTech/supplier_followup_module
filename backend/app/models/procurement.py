@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Index, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database import Base
@@ -87,6 +87,12 @@ class ProcurementRecord(Base):
     # Full PO transaction number (CRM `PoRefTrnNo`) — the join key to Hariom's
     # quantity API, whose rows carry the same value as `TrnNo`.
     po_trn_no: Mapped[str | None] = mapped_column(String(64), index=True)
+    # ERP line keys for PO cancel requests (po_line_keys.py), from the CRM desk
+    # feed: RefTrnNo (customer-order transaction), CustMaterialCode and
+    # PoMaterialCode. NULL when the feed sends 0 / "" (e.g. PO not generated).
+    ref_trn_no: Mapped[str | None] = mapped_column(String(64), index=True)
+    cust_material_code: Mapped[int | None] = mapped_column(BigInteger)
+    po_material_code: Mapped[int | None] = mapped_column(BigInteger)
     # PO remark from the CRM feed (`Remark`, e.g. "MONTHLY ORDER JUNE - JULY 26").
     po_remark: Mapped[str | None] = mapped_column(String(500))
     # The CRM desk row exactly as the feed returned it (every field, mapped or
