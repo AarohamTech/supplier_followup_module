@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from ..core.config import settings
 from ..models.po_cancel_request import PoCancelRequest
 from ..models.procurement import ProcurementRecord
-from .po_line_keys import line_keys, missing_keys
+from .po_line_keys import line_keys, missing_keys, trn_no
 from .po_open_lines import is_open_line
 
 log = logging.getLogger(__name__)
@@ -535,7 +535,7 @@ def crm_fields_for(rec: ProcurementRecord) -> dict[str, Any]:
 
 
 # Line fields that let the ERP find the material line (po_line_keys.py).
-LINE_KEY_FIELDS = ("CancelLevel", "RefTrnNo", "CustMaterialCode", "PoRefTrnNo", "PoMaterialCode")
+LINE_KEY_FIELDS = ("CancelLevel", "TrnNo", "RefTrnNo", "CustMaterialCode", "PoRefTrnNo", "PoMaterialCode")
 
 
 def _line_payload(r: ProcurementRecord, keys: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -546,6 +546,8 @@ def _line_payload(r: ProcurementRecord, keys: dict[str, Any] | None = None) -> d
     return {
         "LineId": r.id,
         "CancelLevel": keys.get("CancelLevel"),
+        # Keys frozen before TrnNo existed don't carry it: read the stored desk row.
+        "TrnNo": keys["TrnNo"] if "TrnNo" in keys else trn_no(r),
         "RefTrnNo": keys.get("RefTrnNo"),
         "CustMaterialCode": keys.get("CustMaterialCode"),
         "PoRefTrnNo": keys.get("PoRefTrnNo"),

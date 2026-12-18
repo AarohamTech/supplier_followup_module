@@ -2,7 +2,7 @@
 
 **For:** ERP development team
 **From:** H-Connect team
-**Status:** Live. The ERP endpoint accepts requests since 2026-12-16. `CancelLevel` and the line-key rule added the same day.
+**Status:** Live. The ERP endpoint accepts requests since 2026-12-16. `CancelLevel` and the line-key rule added the same day. `TrnNo` added 2026-12-18.
 
 ## How it works
 
@@ -67,6 +67,7 @@ all the request, PO and line fields. There is no nesting.
       "CancelType": "FULL",
       "LineId": 175872,
       "CancelLevel": "PO",
+      "TrnNo": "102262770111004959",
       "RefTrnNo": "118262770111010000",
       "CustMaterialCode": 1010337409,
       "PoRefTrnNo": "102262770111004959",
@@ -92,6 +93,7 @@ all the request, PO and line fields. There is no nesting.
       "CancelType": "FULL",
       "LineId": 100540,
       "CancelLevel": "INDENT",
+      "TrnNo": null,
       "RefTrnNo": "118262770111006773",
       "CustMaterialCode": 1011346007,
       "PoRefTrnNo": null,
@@ -117,6 +119,7 @@ all the request, PO and line fields. There is no nesting.
 | `CustMaterialCode` | **Always set** | **Always set** |
 | `PoRefTrnNo` | `null` | **Always set** |
 | `PoMaterialCode` | `null` | **Always set** |
+| `TrnNo` | As in the user-desk feed, or `null` | As in the user-desk feed, or `null` |
 
 H-Connect never sends a line with a required key missing; the user is told
 instead. The keys are fixed when the request is raised, so a resend of the same
@@ -139,6 +142,7 @@ instead. The keys are fixed when the request is raised, so a resend of the same
 | `CancelType` | string | `FULL`: every open line of this PO is in the request. `PARTIAL`: only some lines are. |
 | `LineId` | number | **H-Connect's ID for this line. Send it back in the notification.** |
 | `CancelLevel` | string | `PO` or `INDENT`, see the table above. |
+| `TrnNo` | string | Transaction number of the line, copied as-is from `TrnNo` in the user-desk feed (`GetPendingUserDesk`). `null` when the feed has none (or sends `0`). Optional: a line without it is still sent. |
 | `RefTrnNo` | string | Customer-order transaction number (CRM `RefTrnNo`). Always set. |
 | `CustMaterialCode` | number | Customer material code (CRM `CustMaterialCode`). Always set. |
 | `PoRefTrnNo` | string | PO transaction number (CRM `PoRefTrnNo`). Set when `CancelLevel` is `PO`. |
