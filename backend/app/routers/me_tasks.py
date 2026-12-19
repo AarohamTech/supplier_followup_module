@@ -200,10 +200,6 @@ def _find_po(db: Session, user: User, typed: str, *,
     return rec
 
 
-def _call_sees_all(user: User) -> bool:
-    return roles_mod.role_at_least(user.role, roles_mod.Role.MANAGER)
-
-
 @router.post("/tasks", response_model=CommunicationTaskOut, status_code=201)
 def create_my_task(
     payload: MeTaskCreate,
@@ -216,7 +212,8 @@ def create_my_task(
     call: Optional[BridgeCall] = None
     if payload.source_call_id is not None:
         call = db.get(BridgeCall, payload.source_call_id)
-        if call is None or (not _call_sees_all(user) and call.owner_user_id != user.id):
+        # Only the caller's own, live calls (same rule as /api/calls).
+        if call is None or call.deleted_at is not None or call.owner_user_id != user.id:
             raise HTTPException(404, "Call not found")
 
     data = CommunicationTaskCreate(

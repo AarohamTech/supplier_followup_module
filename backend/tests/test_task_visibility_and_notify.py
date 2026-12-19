@@ -70,7 +70,7 @@ def _notes(db, user):
 
 
 class VisibilityTests(unittest.TestCase):
-    def test_non_admin_sees_only_involved_open_tasks_admin_sees_all(self):
+    def test_everyone_sees_only_involved_tasks_admin_also_done(self):
         with _temp_db() as db:
             admin = _user(db, "admin", Role.ADMIN)
             alice = _user(db, "alice", Role.MANAGER)
@@ -87,9 +87,11 @@ class VisibilityTests(unittest.TestCase):
             self.assertEqual(mine, {"assigned", "created", "assigner", "watching"})
             self.assertEqual({t.title for t in comm.list_tasks(db=db, limit=500, viewer=alice)}, mine)
 
-            everything = {t.title for t in comm.tasks_index(db=db, overdue=False, limit=500, viewer=admin)}
-            self.assertEqual(len(everything), 7)
-            self.assertIn("done-mine", everything)
+            # Client rule 2026-12-19: admins see only their own tasks too (done included).
+            _task(db, "admin-done", status="DONE", assigned_to_user_id=admin.id)
+            _task(db, "admin-open", created_by_user_id=admin.id)
+            admins = {t.title for t in comm.tasks_index(db=db, overdue=False, limit=500, viewer=admin)}
+            self.assertEqual(admins, {"admin-done", "admin-open"})
 
     def test_watcher_like_prefilter_has_no_false_positives(self):
         with _temp_db() as db:
@@ -133,11 +135,11 @@ class VisibilityTests(unittest.TestCase):
             self.assertEqual(mine["overdue"], 1)
             self.assertEqual(mine["critical"], 1)
 
+            # The admin is on none of these tasks, so counts nothing.
             allc = comm.tasks_dashboard(db=db, viewer=admin)
-            self.assertEqual(allc["total_tasks"], 4)
-            self.assertEqual(allc["done"], 1)
-            self.assertEqual(allc["overdue"], 2)
-            self.assertEqual(allc["in_progress"], 1)
+            self.assertEqual(allc["total_tasks"], 0)
+            self.assertEqual(allc["done"], 0)
+            self.assertEqual(allc["overdue"], 0)
 
     def test_analytics_scoped_for_non_admin(self):
         with _temp_db() as db:

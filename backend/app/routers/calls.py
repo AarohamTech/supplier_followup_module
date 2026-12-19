@@ -1,10 +1,11 @@
 """`/api/calls`: the recorded calls Call Recording Sync has pushed in.
 
-Read-only. Backs the Calls page for staff (`/calls`) and employees
-(`/eportal/calls`). Who sees what:
+Backs the Calls page for staff (`/calls`) and employees (`/eportal/calls`).
+Who sees what (client rule 2026-12-19): **everyone, admins included, sees only
+the calls they made.** Nobody gets a company-wide view.
 
-* managers and admins: every call in the company, filterable by person;
-* everyone else (user, viewer, employee): only the calls they made.
+`DELETE /api/calls/{id}` deletes a call and the tasks it created; the person who
+made the call or an admin may do it. Deleted calls never show again.
 
 Supplier accounts are refused. The company is the caller's, from the JWT, like
 every other signed-in route.
@@ -18,11 +19,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import Session, defer
 
-from ..core import roles as roles_mod
 from ..database import get_db
 from ..models.bridge_call import BridgeCall
 from ..models.communication_task import CommunicationTask
 from ..models.user import User
+from ..services import callsync_service
 from .me_tasks import get_current_internal_user
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -32,7 +33,9 @@ _IST = timedelta(hours=5, minutes=30)
 
 
 def _sees_all(user: User) -> bool:
-    return roles_mod.role_at_least(user.role, roles_mod.Role.MANAGER)
+    """Nobody sees other people's calls (client rule 2026-12-19). Kept as one
+    switch so the list, detail and phone APIs stay in step."""
+    return False
 
 
 def _when():
@@ -53,7 +56,7 @@ _VIEWS = {
 
 
 def _filters(user: User, owner_user_id: Optional[int], q: Optional[str], days: Optional[int]) -> list:
-    conds: list = []
+    conds: list = [BridgeCall.deleted_at.is_(None)]
     if not _sees_all(user):
         conds.append(BridgeCall.owner_user_id == user.id)
     elif owner_user_id is not None:
@@ -194,7 +197,7 @@ def call_owners(
         return []
     rows = db.execute(
         select(BridgeCall.owner_user_id, BridgeCall.owner_name, func.count(BridgeCall.id))
-        .where(BridgeCall.owner_user_id.isnot(None))
+        .where(BridgeCall.owner_user_id.isnot(None), BridgeCall.deleted_at.is_(None))
         .group_by(BridgeCall.owner_user_id, BridgeCall.owner_name)
     ).all()
     merged: dict[int, dict[str, Any]] = {}
@@ -204,6 +207,34 @@ def call_owners(
     return sorted(merged.values(), key=lambda e: (e["name"] or "").lower())
 
 
+def visible_call_or_404(db: Session, user: User, call_id: int) -> BridgeCall:
+    call = db.get(BridgeCall, call_id)
+    if (
+        call is None
+        or call.deleted_at is not None
+        or (not _sees_all(user) and call.owner_user_id != user.id)
+    ):
+        raise HTTPException(404, "Call not found")
+    return call
+
+
+@router.delete("/{call_id}")
+def delete_call(
+    call_id: int,
+    user: User = Depends(get_current_internal_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a call and the tasks it created (owner or admin)."""
+    call = db.get(BridgeCall, call_id)
+    if call is None or call.deleted_at is not None:
+        raise HTTPException(404, "Call not found")
+    if not callsync_service.can_delete_call(user, call):
+        # Someone else's call: don't reveal that it exists.
+        raise HTTPException(404, "Call not found")
+    tasks = callsync_service.delete_call(db, call, user)
+    return {"ok": True, "id": call_id, "tasks_deleted": tasks}
+
+
 @router.get("/{call_id}")
 def get_call(
     call_id: int,
@@ -211,9 +242,7 @@ def get_call(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """One call with its transcript and the live state of its tasks."""
-    call = db.get(BridgeCall, call_id)
-    if call is None or (not _sees_all(user) and call.owner_user_id != user.id):
-        raise HTTPException(404, "Call not found")
+    call = visible_call_or_404(db, user, call_id)
     tasks = db.scalars(
         select(CommunicationTask)
         .where(CommunicationTask.bridge_call_id == call.id)

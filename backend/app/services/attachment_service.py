@@ -221,7 +221,13 @@ def delete(db: Session, att: MessageAttachment, *, commit: bool = True) -> None:
     db.delete(att)
     if commit:
         db.commit()
-    try:
-        _client().delete_object(Bucket=settings.S3_BUCKET, Key=key)
-    except Exception:  # noqa: BLE001
-        log.warning("Could not delete attachment object %s (row already removed)", key)
+    delete_objects([key])
+
+
+def delete_objects(keys: list[str]) -> None:
+    """Best-effort removal of stored objects whose rows are already gone."""
+    for key in keys:
+        try:
+            _client().delete_object(Bucket=settings.S3_BUCKET, Key=key)
+        except Exception:  # noqa: BLE001
+            log.warning("Could not delete attachment object %s (row already removed)", key)

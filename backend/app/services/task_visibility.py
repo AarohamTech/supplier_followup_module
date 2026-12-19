@@ -1,12 +1,12 @@
 """Who may see a Task Manager task — the single source of truth.
 
-Client rule (2026-11 feedback):
-  * Admins (staff role ``admin``) see every task, open or done.
-  * Everyone else — non-admin staff (manager / user / viewer) and employee-portal
-    accounts — sees only the tasks they are *involved* in: they created it, are
-    assigned to it, assigned it to someone, or watch it.
-  * Completed (``DONE``) tasks are hidden from non-admin boards, lists, counters
-    and exports. They stay reachable by id for the people involved, so a task
+Client rule (2026-11 feedback, tightened 2026-12-19):
+  * Everyone — admins included, and employee-portal accounts — sees only the
+    tasks they are *involved* in: they created it, are assigned to it, assigned
+    it to someone, or watch it. Nobody gets a company-wide task view.
+  * Completed (``DONE``) tasks are shown only to admins (still only the ones
+    they are involved in); everyone else's boards, lists, counters and exports
+    hide them. They stay reachable by id for the people involved, so a task
     that was just closed can still be reopened from its detail view.
 
 The same "involved" set is the audience for task notifications
@@ -44,6 +44,12 @@ def is_task_admin(user: Optional[User]) -> bool:
     return roles_mod.role_at_least(user.role, Role.ADMIN)
 
 
+def sees_all_tasks(user: Optional[User]) -> bool:
+    """Whether `user` sees tasks they are not involved in: nobody does
+    (client rule 2026-12-19). One switch for every list, count and detail."""
+    return False
+
+
 def watcher_ids(task: CommunicationTask) -> set[int]:
     out: set[int] = set()
     for w in task.watchers or []:
@@ -71,7 +77,7 @@ def is_involved(user: User, task: CommunicationTask) -> bool:
 
 def can_see(user: User, task: CommunicationTask) -> bool:
     """May `user` open this task by id (detail, edit, comments, files)?"""
-    return is_task_admin(user) or is_involved(user, task)
+    return sees_all_tasks(user) or is_involved(user, task)
 
 
 def involved_clause(user_id: int):
@@ -90,16 +96,15 @@ def involved_clause(user_id: int):
 def scope_stmt(stmt: Select, user: User, *, include_done: Optional[bool] = None) -> Select:
     """Narrow a ``select(CommunicationTask)`` (or a count over it) to `user`.
 
-    Admins: unchanged (``include_done`` False drops DONE if asked explicitly).
-    Others: involved-only, DONE excluded. The watcher match is a coarse LIKE
+    Everyone: involved-only. DONE is kept for admins by default, dropped for
+    everyone else (``include_done`` overrides either way). The watcher match is a coarse LIKE
     pre-filter on the JSON text — always follow a row query with
     ``filter_visible`` to drop false positives (user 5 vs watcher 15).
     """
     T = CommunicationTask
-    admin = is_task_admin(user)
     if include_done is None:
-        include_done = admin
-    if not admin:
+        include_done = is_task_admin(user)
+    if not sees_all_tasks(user):
         stmt = stmt.where(involved_clause(user.id))
     if not include_done:
         stmt = stmt.where(or_(T.status.is_(None), T.status != DONE))
@@ -110,12 +115,12 @@ def filter_visible(
     rows: Iterable[CommunicationTask], user: User, *, include_done: Optional[bool] = None
 ) -> list[CommunicationTask]:
     """Exact (Python) version of ``scope_stmt`` for already-loaded rows."""
-    admin = is_task_admin(user)
     if include_done is None:
-        include_done = admin
+        include_done = is_task_admin(user)
+    everything = sees_all_tasks(user)
     out: list[CommunicationTask] = []
     for t in rows:
-        if not admin and not is_involved(user, t):
+        if not everything and not is_involved(user, t):
             continue
         if not include_done and (t.status or "").upper() == DONE:
             continue

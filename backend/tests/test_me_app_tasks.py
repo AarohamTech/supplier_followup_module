@@ -48,13 +48,10 @@ class MeAppTaskTests(unittest.TestCase):
         self.assertEqual(self._titles(self._h("admin@example.com"), "mine"), ["admin assigned"])
 
     def test_scope_team(self):
-        # Admin: every open task held by someone else or nobody.
+        # Everyone, admin included: only what they handed out or watch, never
+        # strangers' tasks (client rule 2026-12-19).
         team = set(self._titles(self._h("admin@example.com"), "team"))
-        self.assertIn("bob only", team)
-        self.assertIn("nobody", team)
-        self.assertNotIn("admin assigned", team)
-        self.assertFalse({"alice done", "admin done"} & team)
-        # Non-admin: only what they handed out or watch, never strangers' tasks.
+        self.assertFalse({"bob only", "nobody", "admin assigned", "alice done", "admin done"} & team)
         self.assertEqual(
             set(self._titles(self._h("alice@example.com"), "team")),
             {"alice created, overdue", "alice watching"},

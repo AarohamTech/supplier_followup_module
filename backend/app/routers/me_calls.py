@@ -1,12 +1,14 @@
 """`/api/me/calls`: recorded calls for the phone app (callsync).
 
-Same calls and the same visibility as the Calls page (`/api/calls`): managers
-and admins see every call in the company, everyone else only their own. The
+Same calls and the same visibility as the Calls page (`/api/calls`): everyone,
+admins included, sees only their own calls. The
 user comes from the bearer token only. Shapes follow what the Android app
 (`com.harmony.callsync` 1.7.1) parses:
 
 * `GET  /api/me/calls?limit=` → JSON array of calls, newest first.
 * `GET  /api/me/calls/{id}` → one call with its transcript and its tasks.
+* `DELETE /api/me/calls/{id}` → delete the call and the tasks it created
+  (owner or admin), as on the Calls page.
 * `POST /api/me/calls/{id}/link-po` `{"po_number": "…"}` → link the call to a
   PO (blank unlinks). The app ignores the body; we return the updated call.
 
@@ -19,7 +21,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
@@ -30,7 +32,8 @@ from ..models.communication_task import CommunicationTask
 from ..models.user import User
 from ..schemas.communication_task import CommunicationTaskOut
 from ..services.callsync_service import attach_source_calls
-from .calls import _filters, _iso, _sees_all, _task_counts, _when
+from . import calls as calls_router
+from .calls import _filters, _iso, _task_counts, _when
 from .me_tasks import _find_po, get_current_internal_user, get_current_internal_writer
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -79,10 +82,7 @@ def _call_out(c: BridgeCall, task_count: int, tasks: Optional[list] = None, *,
 
 
 def _visible_call_or_404(db: Session, user: User, call_id: int) -> BridgeCall:
-    call = db.get(BridgeCall, call_id)
-    if call is None or (not _sees_all(user) and call.owner_user_id != user.id):
-        raise HTTPException(404, "Call not found")
-    return call
+    return calls_router.visible_call_or_404(db, user, call_id)
 
 
 def _detail(db: Session, call: BridgeCall) -> dict[str, Any]:
@@ -130,6 +130,15 @@ def my_call(
 
 class LinkPoIn(BaseModel):
     po_number: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.delete("/calls/{call_id}")
+def delete_my_call(
+    call_id: int,
+    user: User = Depends(get_current_internal_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return calls_router.delete_call(call_id=call_id, user=user, db=db)
 
 
 @router.post("/calls/{call_id}/link-po")

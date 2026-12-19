@@ -887,7 +887,7 @@ export const api = {
     ),
 
   // ─── Recorded calls (Call Recording Sync) ─────────────────────────────
-  // Staff and employee logins: own calls; managers/admins: everyone's.
+  // Everyone sees only their own calls (admins included).
   listCalls: (params: {
     view?: CallView;
     owner_user_id?: number | null;
@@ -908,6 +908,9 @@ export const api = {
   },
   getCall: (id: number) => http<CallDetail>(`/api/calls/${id}`),
   callOwners: () => http<CallOwner[]>(`/api/calls/owners`),
+  // Owner or admin. Also deletes the tasks the call created.
+  deleteCall: (id: number) =>
+    http<{ ok: boolean; id: number; tasks_deleted: number }>(`/api/calls/${id}`, { method: "DELETE" }),
 
   // ─── Unified Tasks ────────────────────────────────────────────────────
   getTasksDashboard: () =>

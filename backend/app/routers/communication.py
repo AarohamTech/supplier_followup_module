@@ -264,11 +264,10 @@ def delete_task(
 def _task_counts(db: Session, viewer: Optional[User] = None) -> dict[str, int]:
     """KPI strip counters in ONE aggregate query (was 12 round trips).
 
-    Scoped exactly like the task list: admins count everything; anyone else
-    counts only the open tasks they are involved in (so "done" is 0 for them —
-    completed tasks are admin-only)."""
+    Scoped exactly like the task list: everyone counts only the tasks they are
+    involved in (completed ones only for admins)."""
     T = CommunicationTask
-    if viewer is not None and not vis.is_task_admin(viewer):
+    if viewer is not None and not vis.sees_all_tasks(viewer):
         # Watcher matching needs an exact Python pass, so count the scoped rows.
         rows = vis.filter_visible(db.scalars(vis.scope_stmt(select(T), viewer)).all(), viewer)
         return count_task_rows(rows)

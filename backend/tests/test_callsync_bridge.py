@@ -180,7 +180,6 @@ class CallsyncTests(unittest.TestCase):
 
     def test_marathi_text_round_trips(self):
         call_id = self.put(self.body()).json()["call_id"]
-        self.as_user = self.manager
         detail = self.client.get(f"/api/calls/{call_id}").json()
         self.assertEqual(detail["transcript"]["text"], BODY["transcript"]["text"])
         self.assertEqual(detail["tasks"][0]["ai_evidence"], BODY["tasks"][0]["evidence"])
@@ -246,7 +245,7 @@ class CallsyncTests(unittest.TestCase):
         self.assertFalse(any(t["created"] for t in third["tasks"]))
 
     # ── Calls page read API ─────────────────────────────────────────────────
-    def test_people_see_only_their_own_calls_managers_see_all(self):
+    def test_everyone_sees_only_their_own_calls_managers_too(self):
         self.put(self.body())
         b = self.body(external_ref="CALL-2")
         b["owner"]["hconnect_user_id"] = self.other.id
@@ -262,18 +261,20 @@ class CallsyncTests(unittest.TestCase):
         self.as_user = self.other
         self.assertEqual(self.client.get(f"/api/calls/{other_id}").status_code, 404)
 
+        # Client rule 2026-12-19: managers (and admins) see only their own calls.
         self.as_user = self.manager
-        all_calls = self.client.get("/api/calls").json()
-        self.assertEqual(all_calls["stats"]["calls"], 2)
-        self.assertEqual(all_calls["stats"]["tasks"], 2)
-        self.assertEqual(all_calls["tabs"]["has_tasks"], 1)
-        self.assertEqual(all_calls["tabs"]["complaints"], 2)
+        theirs = self.client.get("/api/calls").json()
+        self.assertEqual(theirs["items"], [])
+        self.assertEqual(theirs["stats"]["calls"], 0)
+        self.assertFalse(theirs["can_see_all"])
         only_other = self.client.get(f"/api/calls?owner_user_id={self.other.id}").json()
-        self.assertEqual([c["external_ref"] for c in only_other["items"]], ["CALL-2"])
-        with_tasks = self.client.get("/api/calls?view=has_tasks").json()
-        self.assertEqual([c["external_ref"] for c in with_tasks["items"]], ["CALL-1234"])
-        owners = self.client.get("/api/calls/owners").json()
-        self.assertEqual({o["id"] for o in owners}, {self.owner.id, self.other.id})
+        self.assertEqual(only_other["items"], [])
+        self.assertEqual(self.client.get("/api/calls/owners").json(), [])
+        self.assertEqual(self.client.get(f"/api/calls/{other_id}").status_code, 404)
+
+        self.as_user = self.other
+        own = self.client.get("/api/calls").json()
+        self.assertEqual([c["external_ref"] for c in own["items"]], ["CALL-2"])
 
     # ── HELI-style analysis: turns, summary points, linking hints ──────────
     TURNS = [

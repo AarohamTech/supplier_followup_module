@@ -93,6 +93,11 @@ class BridgeCall(Base):
     tasks_json: Mapped[list | None] = mapped_column(JSON)
     generated_by: Mapped[dict | None] = mapped_column(JSON)
 
+    # Deleted from the Calls page. The row stays as a tombstone (content
+    # cleared) so a later push of the same external_ref cannot bring it back.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    deleted_by_user_id: Mapped[int | None] = mapped_column(Integer)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
     )

@@ -28,6 +28,11 @@ export const MR_CALLS: Record<string, string> = {
   "Last 30 days": "मागील ३० दिवस",
   "Last 90 days": "मागील ९० दिवस",
   "Clear filters": "फिल्टर काढा",
+  "Delete call": "कॉल हटवा",
+  "Delete call with {name}": "{name} सोबतचा कॉल हटवा",
+  "Delete this call? This cannot be undone.": "हा कॉल हटवायचा? हे पूर्ववत करता येणार नाही.",
+  "Delete this call and the {n} task(s) it created? This cannot be undone.":
+    "हा कॉल आणि त्यातून तयार झालेले {n} टास्क हटवायचे? हे पूर्ववत करता येणार नाही.",
   "No calls match": "जुळणारे कॉल नाहीत",
   "No calls yet": "अजून कॉल नाहीत",
   "Try another tab or clear the filters.": "दुसरा टॅब निवडा किंवा फिल्टर काढा.",

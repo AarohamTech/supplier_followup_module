@@ -455,7 +455,7 @@ def comm_dashboard(
         stmt = select(CommunicationTask)
         for c in conds:
             stmt = stmt.where(c)
-        if task_vis.is_task_admin(viewer):
+        if task_vis.sees_all_tasks(viewer):
             return _count(CommunicationTask, *conds)
         return len(task_vis.filter_visible(db.scalars(task_vis.scope_stmt(stmt, viewer)).all(), viewer))
 

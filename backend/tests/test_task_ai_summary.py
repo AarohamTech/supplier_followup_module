@@ -27,7 +27,8 @@ def _client():
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     db = Session()
-    task = CommunicationTask(title="Chase PO", description="Need ETA")
+    # Assigned to the acting admin: nobody sees tasks they are not on.
+    task = CommunicationTask(title="Chase PO", description="Need ETA", assigned_to_user_id=1)
     db.add(task)
     db.commit()
     db.refresh(task)

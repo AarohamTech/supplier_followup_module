@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import PageHeader from "@/components/layout/PageHeader";
-import { ListChecks, Phone, PhoneIncoming, PhoneOutgoing, RefreshCw, Search } from "@/components/icons";
+import { ListChecks, Phone, PhoneIncoming, PhoneOutgoing, RefreshCw, Search, Trash2 } from "@/components/icons";
 import { api } from "@/lib/api";
 import { LanguageToggle, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -17,8 +17,9 @@ const PAGE = 50;
 const POLL_MS = 60_000;
 
 /**
- * The Calls page: every recorded call pushed in by Call Recording Sync, with
- * its English summary, mood and the tasks it produced. Shared by the staff
+ * The Calls page: the signed-in person's own recorded calls (pushed in by Call
+ * Recording Sync), with their English summary, mood and the tasks they produced.
+ * Each call can be deleted, together with its tasks. Shared by the staff
  * route (/calls) and the employee portal (/eportal/calls); `taskHref` decides
  * which task board a task link opens.
  *
@@ -42,6 +43,7 @@ export default function CallsWorkspace({ taskHref }: { taskHref: (taskId: number
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const seq = useRef(0);
 
   // Debounce the search box.
@@ -103,6 +105,25 @@ export default function CallsWorkspace({ taskHref }: { taskHref: (taskId: number
     },
     [pathname, router, searchParams],
   );
+
+  async function deleteCall(c: CallRow) {
+    const msg =
+      c.task_count > 0
+        ? t("Delete this call and the {n} task(s) it created? This cannot be undone.", { n: c.task_count })
+        : t("Delete this call? This cannot be undone.");
+    if (!confirm(msg)) return;
+    setDeleting(c.id);
+    try {
+      await api.deleteCall(c.id);
+      if (openId === c.id) setOpen(null);
+      setExtra((prev) => prev.filter((r) => r.id !== c.id));
+      await load(true); // refresh the list, the counts and the tabs
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(null);
+    }
+  }
 
   const showOwner = !!data?.can_see_all && owner == null;
   const stats = data?.stats;
@@ -254,8 +275,18 @@ export default function CallsWorkspace({ taskHref }: { taskHref: (taskId: number
         ) : (
           <ul className="divide-y divide-brand-border">
             {rows.map((c) => (
-              <li key={c.id}>
+              <li key={c.id} className={cn("flex items-start", openId === c.id && "bg-subtle")}>
                 <CallRowButton call={c} showOwner={showOwner} active={openId === c.id} onOpen={() => setOpen(c.id)} t={t} lang={lang} />
+                <button
+                  type="button"
+                  onClick={() => deleteCall(c)}
+                  disabled={deleting === c.id}
+                  aria-label={t("Delete call with {name}", { name: callTitle(c, t("Unknown number")) })}
+                  title={t("Delete call")}
+                  className="mr-3 mt-3 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-brand-muted hover:bg-red-50 hover:text-signal-red focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-red disabled:opacity-50 dark:hover:bg-red-500/15"
+                >
+                  <Trash2 size={15} className={cn(deleting === c.id && "animate-pulse")} />
+                </button>
               </li>
             ))}
           </ul>
@@ -312,7 +343,7 @@ function CallRowButton({
       type="button"
       onClick={onOpen}
       aria-current={active ? "true" : undefined}
-      className={cn("flex w-full items-start gap-3.5 px-5 py-3.5 text-left hover:bg-subtle/70", active && "bg-subtle")}
+      className={cn("flex min-w-0 flex-1 items-start gap-3.5 py-3.5 pl-5 pr-2 text-left hover:bg-subtle/70", active && "bg-subtle")}
     >
       <span className="relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-[11px] font-semibold text-white">
         {initials(title)}

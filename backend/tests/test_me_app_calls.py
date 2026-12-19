@@ -67,9 +67,9 @@ class MeAppCallTests(unittest.TestCase):
         self.assertEqual(self._refs(self._h("alice@example.com")), ["CALL-A", "CALL-A0"])
         self.assertEqual(self._refs(self._h(username="DESK1")), ["CALL-E"])
 
-    def test_admin_sees_every_call(self):
-        self.assertEqual(set(self._refs(self._h("admin@example.com"))),
-                         {"CALL-A", "CALL-A0", "CALL-B", "CALL-E"})
+    def test_admin_sees_only_own_calls(self):
+        # Client rule 2026-12-19: nobody sees other people's calls.
+        self.assertEqual(self._refs(self._h("admin@example.com")), [])
 
     def test_list_item_shape(self):
         r = self.client.get("/api/me/calls", headers=self._h("alice@example.com"))

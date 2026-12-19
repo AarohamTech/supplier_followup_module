@@ -27,11 +27,13 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..models.bridge_call import BridgeCall
 from ..models.communication_task import CommunicationTask
+from ..models.customer_mail import CustomerMail
+from ..models.task_collaboration import TaskActivityLog, TaskComment
 from ..models.procurement import ProcurementRecord
 from ..models.supplier import SupplierMaster as Supplier
 from ..models.user import User
@@ -196,6 +198,9 @@ def upsert_call(db: Session, payload: BridgeCallIn) -> dict[str, Any]:
     unmapped = assignee_id is None
 
     call = find_call(db, payload.external_ref)
+    if call is not None and call.deleted_at is not None:
+        # Deleted on the Calls page: a push (or a retry) must not restore it.
+        return {"call_id": call.id, "created": False, "tasks": [], "unmapped_owner": unmapped}
     created = call is None
     previous = {e.get("external_ref"): e for e in ((call.tasks_json if call else None) or [])}
     if created:
@@ -329,6 +334,58 @@ def _link_call_po(db: Session, call: BridgeCall, payload: BridgeCallIn,
         call.supplier_name = match_supplier(db, payload.supplier_hint)
 
 
+def can_delete_call(user: User, call: BridgeCall) -> bool:
+    """The person who made the call, or an admin."""
+    from .task_visibility import is_task_admin
+
+    return call.owner_user_id == user.id or is_task_admin(user)
+
+
+# Everything the call carried; cleared on delete, so only a tombstone is left.
+_CONTENT_FIELDS = (
+    "contact_name", "phone_number", "title", "summary", "summary_points", "decisions",
+    "contact_mood", "escalation_risk", "mood_reason", "sentiment_json",
+    "transcript_language", "transcript_text", "transcript_turns", "tasks_json",
+    "generated_by", "po_number", "supplier_name",
+)
+
+
+def delete_call(db: Session, call: BridgeCall, user: User) -> int:
+    """Delete a call and the tasks it created. Returns the number of tasks deleted.
+
+    The tasks go with their comments, activity log and attachments; customer
+    mails linked to them are unlinked. The call row stays as a tombstone (content
+    cleared, ``deleted_at`` set) so callsync cannot push it back. Commits.
+    """
+    from . import attachment_service
+
+    task_ids = list(db.scalars(
+        select(CommunicationTask.id).where(CommunicationTask.bridge_call_id == call.id)
+    ))
+    keys: list[str] = []
+    if task_ids:
+        for tid in task_ids:
+            for att in attachment_service.for_task(db, tid):
+                keys.append(att.storage_key)
+                db.delete(att)
+        db.execute(delete(TaskComment).where(TaskComment.task_id.in_(task_ids)))
+        db.execute(delete(TaskActivityLog).where(TaskActivityLog.task_id.in_(task_ids)))
+        db.execute(
+            update(CustomerMail).where(CustomerMail.linked_task_id.in_(task_ids)).values(linked_task_id=None)
+        )
+        db.execute(delete(CommunicationTask).where(CommunicationTask.id.in_(task_ids)))
+    for field in _CONTENT_FIELDS:
+        setattr(call, field, None)
+    call.complaint = False
+    call.transcript_truncated = False
+    call.deleted_at = datetime.utcnow()
+    call.deleted_by_user_id = user.id
+    db.commit()
+    # The files only once their rows are gone for good.
+    attachment_service.delete_objects(keys)
+    return len(task_ids)
+
+
 def source_call_info(call: BridgeCall) -> dict[str, Any]:
     """The short call summary inlined on CALL tasks (`source_call`)."""
     return {
@@ -351,7 +408,9 @@ def attach_source_calls(db: Session, tasks: list[CommunicationTask]) -> None:
     ids = {t.bridge_call_id for t in tasks if t.bridge_call_id}
     if not ids:
         return
-    calls = {c.id: c for c in db.scalars(select(BridgeCall).where(BridgeCall.id.in_(ids)))}
+    calls = {c.id: c for c in db.scalars(
+        select(BridgeCall).where(BridgeCall.id.in_(ids), BridgeCall.deleted_at.is_(None))
+    )}
     for t in tasks:
         call = calls.get(t.bridge_call_id) if t.bridge_call_id else None
         if call is not None:

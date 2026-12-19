@@ -276,6 +276,8 @@ class CallbackHookTests(unittest.TestCase):
             actor = _staff(db)
             bridge_router.upsert_bridge_task(_task_in(), db=db)
             task = db.query(CommunicationTask).one()
+            task.assigned_to_user_id = actor.id  # people only edit tasks they are on
+            db.commit()
 
             with patch.object(comm.bridge, "safe_notify") as notify:
                 comm.update_task(
@@ -292,6 +294,8 @@ class CallbackHookTests(unittest.TestCase):
             actor = _staff(db)
             bridge_router.upsert_bridge_task(_task_in(), db=db)
             task = db.query(CommunicationTask).one()
+            task.assigned_to_user_id = actor.id  # people only edit tasks they are on
+            db.commit()
 
             with patch.object(comm.bridge, "safe_notify") as notify:
                 comm.update_task(
@@ -306,6 +310,8 @@ class CallbackHookTests(unittest.TestCase):
             actor = _staff(db)
             bridge_router.upsert_bridge_task(_task_in(), db=db)
             task = db.query(CommunicationTask).one()
+            task.assigned_to_user_id = actor.id  # people only edit tasks they are on
+            db.commit()
 
             with patch.object(comm.bridge, "safe_notify") as notify:
                 comm.add_task_comment(
@@ -325,7 +331,7 @@ class CallbackHookTests(unittest.TestCase):
         the filter holds, or every PO task would POST to ZanFlow."""
         with _temp_db() as db:
             actor = _staff(db)
-            row = CommunicationTask(title="chase Acme", status="TODO")
+            row = CommunicationTask(title="chase Acme", status="TODO", assigned_to_user_id=actor.id)
             db.add(row)
             db.commit()
 
