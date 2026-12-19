@@ -23,7 +23,7 @@ from ..database import get_db
 from ..models.user import User
 from . import roles as roles_mod
 from .roles import Role
-from .account_kind import is_employee_account, is_staff_account
+from .account_kind import is_account_user, is_employee_account, is_staff_account
 from .security import TokenError, decode_token
 
 # auto_error=False → we raise our own 401 with a clean message.
@@ -119,6 +119,24 @@ def get_current_employee(user: User = Depends(get_current_user)) -> User:
             detail="Employee portal endpoint — requires an employee account",
         )
     return user
+
+
+def get_account_processor(user: User = Depends(get_current_user)) -> User:
+    """A staff login with the `account` role, or an admin.
+
+    Guards the Account Workload Report: verify, approve/reject, payment updates
+    and its exports. `account` otherwise has exactly the access of `user`; this
+    is the one surface only it (and admin) can reach. Every other role
+    (manager/user/viewer, supplier, employee) is refused, on reads too.
+    """
+    if is_account_user(user):
+        return user
+    if is_staff_account(user) and user.role == Role.ADMIN:
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Account Workload is available to the Account Department only",
+    )
 
 
 def require_role(minimum: str):

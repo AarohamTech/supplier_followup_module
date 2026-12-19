@@ -121,6 +121,13 @@ import type {
   CallListResponse,
   CallOwner,
   CallView,
+  PaymentRequestDetail,
+  PaymentRequestInput,
+  PaymentRequestPage,
+  PaymentPoOption,
+  PaymentDocKind,
+  AccountWorkloadSummary,
+  AccountWorkloadFilters,
 } from "./types";
 import { getToken, setToken, LOGIN_PATH } from "./auth-token";
 
@@ -1817,6 +1824,65 @@ export const api = {
     http<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: "POST" }),
   markAllNotificationsRead: () =>
     http<{ ok: boolean; updated: number }>("/api/notifications/read-all", { method: "POST" }),
+};
+
+// ─── Payment requests (requester) ─────────────────────────────────────────
+/** Staff requesters use /api/payment-requests; employee-portal logins use
+ *  /api/eportal/payment-requests. Same endpoints, scoped to the caller. */
+export type PaymentRequesterBase = "/api/payment-requests" | "/api/eportal/payment-requests";
+
+function qs(params: Record<string, string | number | undefined | null>): string {
+  const q = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  });
+  const out = q.toString();
+  return out ? `?${out}` : "";
+}
+
+export function paymentRequestApi(base: PaymentRequesterBase) {
+  return {
+    list: (p: { stage?: string; q?: string; page?: number; size?: number } = {}) =>
+      http<PaymentRequestPage>(`${base}${qs(p)}`),
+    poOptions: (q?: string) => http<PaymentPoOption[]>(`${base}/po-options${qs({ q })}`),
+    get: (id: number) => http<PaymentRequestDetail>(`${base}/${id}`),
+    create: (body: PaymentRequestInput & { submit?: boolean }) =>
+      http<PaymentRequestDetail>(base, { method: "POST", body: JSON.stringify(body) }),
+    update: (id: number, body: PaymentRequestInput & { version?: number }) =>
+      http<PaymentRequestDetail>(`${base}/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    submit: (id: number, version?: number) =>
+      http<PaymentRequestDetail>(`${base}/${id}/submit`, { method: "POST", body: JSON.stringify({ version }) }),
+    remove: (id: number) => http<{ ok: boolean }>(`${base}/${id}`, { method: "DELETE" }),
+    upload: (id: number, kind: PaymentDocKind, file: File) => {
+      const body = new FormData();
+      body.append("doc_kind", kind);
+      body.append("file", file);
+      return http<{ id: number; filename: string }>(`${base}/${id}/attachments`, { method: "POST", body });
+    },
+    downloadUrl: (id: number, attId: number) => `${base}/${id}/attachments/${attId}/download`,
+  };
+}
+
+// ─── Account Workload Report (role `account` + admin) ─────────────────────
+const AW = "/api/account-workload";
+type V = { version?: number };
+
+export const accountWorkloadApi = {
+  summary: (f: AccountWorkloadFilters) => http<AccountWorkloadSummary>(`${AW}/summary${qs(f)}`),
+  list: (f: AccountWorkloadFilters, p: { page?: number; size?: number; sort?: string } = {}) =>
+    http<PaymentRequestPage>(`${AW}/requests${qs({ ...f, ...p })}`),
+  changes: () => http<{ token: string }>(`${AW}/changes`),
+  exportUrl: (f: AccountWorkloadFilters) => `${AW}/export${qs(f)}`,
+  get: (id: number) => http<PaymentRequestDetail>(`${AW}/requests/${id}`),
+  act: <B extends V>(id: number, action: string, body: B) =>
+    http<PaymentRequestDetail>(`${AW}/requests/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),
+  upload: (id: number, kind: PaymentDocKind, file: File) => {
+    const body = new FormData();
+    body.append("doc_kind", kind);
+    body.append("file", file);
+    return http<{ id: number; filename: string }>(`${AW}/requests/${id}/attachments`, { method: "POST", body });
+  },
+  downloadUrl: (id: number, attId: number) => `${AW}/requests/${id}/attachments/${attId}/download`,
 };
 
 /** Public PO acknowledgement (signed mail link, no login). Sent WITHOUT the

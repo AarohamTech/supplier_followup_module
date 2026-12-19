@@ -33,10 +33,12 @@ import {
   CalendarCheck,
   PackageCheck,
   Phone,
+  ClipboardCheck,
+  FileText,
 } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/lib/auth";
+import { canProcessPayments, useAuth } from "@/lib/auth";
 import RailBrand from "@/components/layout/RailBrand";
 import type { Role } from "@/lib/types";
 
@@ -45,6 +47,8 @@ type NavItem = {
   label: string;
   icon: typeof LayoutDashboard;
   minRole?: Role;
+  /** Account Workload: "account" role + admins only (same rule as the API). */
+  accounts?: boolean;
 };
 
 const groups: { label: string; items: NavItem[] }[] = [
@@ -68,6 +72,13 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/suppliers", label: "Supplier Master", icon: Users },
       { href: "/emails", label: "Email Master", icon: Mail },
       { href: "/asns", label: "Shipments (ASN)", icon: Truck },
+    ],
+  },
+  {
+    label: "Accounts",
+    items: [
+      { href: "/payment-requests", label: "Payment Requests", icon: FileText, minRole: "user" },
+      { href: "/account-workload", label: "Account Workload", icon: ClipboardCheck, accounts: true },
     ],
   },
   {
@@ -106,11 +117,15 @@ function isActivePath(path: string, href: string) {
 
 function NavList({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const path = usePathname();
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
+  const mayProcess = canProcessPayments(user);
   return (
     <nav aria-label="Primary navigation" className="space-y-5">
       {groups.map((group) => {
-        const visible = group.items.filter((item) => !item.minRole || hasRole(item.minRole));
+        const visible = group.items.filter((item) => {
+          if (item.accounts) return mayProcess;
+          return !item.minRole || hasRole(item.minRole);
+        });
         if (visible.length === 0) return null;
 
         return (

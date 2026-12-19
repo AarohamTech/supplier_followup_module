@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_
 
-from .roles import ALL_ROLES
+from .roles import ALL_ROLES, Role
 
 
 def is_supplier_account(user: Any) -> bool:
@@ -41,3 +41,15 @@ def staff_clause(user_model: Any):
         user_model.supplier_id.is_(None),
         or_(user_model.emp_code.is_(None), user_model.role.in_(ALL_ROLES)),
     )
+
+
+def is_account_user(user: Any) -> bool:
+    """A staff login with the `account` role (the accounts team). It is an
+    ordinary user-rank staff account; this only singles it out for the
+    Account Workload Report and its assignment list."""
+    return is_staff_account(user) and user.role == Role.ACCOUNT
+
+
+def account_user_clause(user_model: Any):
+    """SQL filter matching `account`-role staff logins (mirror of `is_account_user`)."""
+    return and_(staff_clause(user_model), user_model.role == Role.ACCOUNT)

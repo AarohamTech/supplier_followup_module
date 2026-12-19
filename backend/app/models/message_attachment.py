@@ -24,6 +24,10 @@ class MessageAttachment(Base):
     )
     # Set instead of message_id for a file attached to a Task Manager task.
     task_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    # Set instead for a document on a payment request; doc_kind says which slot
+    # (PO / SUPPORTING / PAYMENT — see models/payment_request.DOC_KINDS).
+    payment_request_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    doc_kind: Mapped[str | None] = mapped_column(String(16))
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str | None] = mapped_column(String(128))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

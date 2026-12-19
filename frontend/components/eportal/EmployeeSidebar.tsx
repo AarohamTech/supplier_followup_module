@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ClipboardList, LayoutDashboard, FileSpreadsheet, Inbox, Mail, MessagesSquare, ListChecks, ListFilter, PieChart, Send, Truck, UserCheck, X, CalendarCheck, PackageCheck, Phone
+import { ClipboardList, FileText, LayoutDashboard, FileSpreadsheet, Inbox, Mail, MessagesSquare, ListChecks, ListFilter, PieChart, Send, Truck, UserCheck, X, CalendarCheck, PackageCheck, Phone
 } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
@@ -47,6 +47,7 @@ const items = [
   { href: "/eportal/shipments", label: "My Shipments", icon: Truck },
   { href: "/eportal/mails", label: "My Customer Mails", icon: Inbox },
   { href: "/eportal/workload", label: "My Workload", icon: PieChart },
+  { href: "/eportal/payment-requests", label: "Payment Requests", icon: FileText },
 ];
 
 function isActive(path: string, href: string) {

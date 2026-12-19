@@ -21,6 +21,7 @@ from .core.tenant_middleware import TenantMiddleware
 from .database import Base, engine, ensure_schema, SessionLocal
 from .routers import commitment_approvals
 from .routers import po_approvals
+from .routers import payment_requests
 from .routers import (
     ai,
     ai_insights,
@@ -236,6 +237,12 @@ app.include_router(customer_mails.router, dependencies=_rbac)
 app.include_router(po_followups.router, dependencies=_rbac)
 app.include_router(supplier_assignments.router, dependencies=_rbac)
 app.include_router(settings_router.router, dependencies=_rbac)
+# Payment requests raised by staff (own requests only; viewers read-only).
+app.include_router(payment_requests.router, dependencies=_rbac)
+
+# Account Workload Report: Account Department logins (role `account`) + admin.
+# Guards itself at the router level (get_account_processor) — reads included.
+app.include_router(payment_requests.account_router)
 
 # Admin-only workload reports (per-user / per-supplier / overall rollups).
 # Workload Report (read-only): staff users, managers and admins. Viewers,
@@ -269,6 +276,8 @@ app.include_router(eportal_mails.router, dependencies=[Depends(get_current_emplo
 # Supplier Assignment + Email Master for employees; each route also checks the
 # employee's per-screen permission flag (granted by default).
 app.include_router(eportal_manage.router, dependencies=[Depends(get_current_employee)])
+# Payment requests raised by employee-portal logins (own POs / own requests only).
+app.include_router(payment_requests.eportal_router, dependencies=[Depends(get_current_employee)])
 
 # In-app notifications: available to ANY logged-in user (staff or supplier).
 app.include_router(notifications.router, dependencies=[Depends(get_current_user)])

@@ -28,6 +28,12 @@ export function isEmployeeAccount(
   return !!u && u.supplier_id == null && u.emp_code != null && !(u.role != null && u.role in ROLE_RANK);
 }
 
+/** May open the Account Workload Report (verify / approve / pay): the "account"
+ *  role and admins. Mirrors the API guard `get_account_processor`. */
+export function canProcessPayments(u: { supplier_id?: number | null; role?: string | null } | null | undefined): boolean {
+  return !!u && u.supplier_id == null && (u.role === "account" || u.role === "admin");
+}
+
 const COMPANY_KEY = "active_company";
 
 function loadCompany(): CompanyBrief | null {
