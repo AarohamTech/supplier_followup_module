@@ -137,6 +137,20 @@ class Store:
             "UPDATE stages SET status=?, attempts=?, next_attempt_at=?, error=?, updated_at=? WHERE upload_id=? AND stage=?",
             ("failed" if final else "pending", attempts, time.time() + retry_in, error[:500], now(), upload_id, stage))
 
+    def delete_call(self, upload_id: int) -> bool:
+        """Forget a call its owner deleted: its row and every stage result (transcript, analysis).
+        upload-api no longer lists it, so discovery does not queue it again."""
+        c = self.conn()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("DELETE FROM stages WHERE upload_id=?", (upload_id,))
+            n = c.execute("DELETE FROM calls WHERE upload_id=?", (upload_id,)).rowcount
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return n > 0
+
     # ------------------------------------------------------------------ reads (API)
 
     def status(self) -> dict:

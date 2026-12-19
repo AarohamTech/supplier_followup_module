@@ -98,6 +98,12 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_DELETE_AFTER_UPLOAD, true)
         set(value) = prefs.edit { putBoolean(KEY_DELETE_AFTER_UPLOAD, value) }
 
+    /** Recordings (their UploadDb key) whose call the user deleted: no longer listed on the Calls page. */
+    val deletedCallKeys: Set<String>
+        get() = prefs.getStringSet("deleted_call_keys", null).orEmpty()
+
+    fun markCallDeleted(key: String) = prefs.edit { putStringSet("deleted_call_keys", deletedCallKeys + key) }
+
     /** H-Connect server address (no /api path); defaults to the one built into the app. */
     var hconnectBaseUrl: String
         get() = prefs.getString(KEY_HCONNECT_URL, null)?.takeIf { it.isNotBlank() } ?: BuildConfig.HCONNECT_BASE_URL

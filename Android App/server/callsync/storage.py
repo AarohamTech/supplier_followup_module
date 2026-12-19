@@ -128,6 +128,10 @@ class Store:
                               ("hc_email", "TEXT"), ("hc_role", "TEXT")):
                 if col not in columns:
                     conn.execute(f"ALTER TABLE uploads ADD COLUMN {col} {kind}")
+            # Deleted by its owner in the app: files removed, row kept (client_ref) so a retry of the
+            # same upload is not stored again.
+            if "deleted_at" not in columns:
+                conn.execute("ALTER TABLE uploads ADD COLUMN deleted_at TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS uploads_hc_user ON uploads(hc_user_id, received_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS uploads_received_at ON uploads(received_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS uploads_device ON uploads(device_id, recorded_at)")
@@ -192,22 +196,60 @@ class Store:
         }
 
     def uploads_after(self, after_id: int, limit: int) -> list:
-        """Uploads with id > after_id, oldest first: how other services discover new recordings."""
+        """Uploads with id > after_id, oldest first: how other services discover new recordings.
+        Deleted uploads are left out."""
         rows = self._conn().execute(
-            f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE id > ? ORDER BY id LIMIT ?", (after_id, limit)
-        ).fetchall()
+            f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE id > ? AND deleted_at IS NULL ORDER BY id LIMIT ?",
+            (after_id, limit)).fetchall()
         return [self._upload_dict(r) for r in rows]
 
     def upload(self, upload_id: int):
-        row = self._conn().execute(f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE id = ?", (upload_id,)).fetchone()
+        """One upload, or None if there is none or it was deleted."""
+        row = self._conn().execute(
+            f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE id = ? AND deleted_at IS NULL", (upload_id,)).fetchone()
         return self._upload_dict(row) if row else None
 
     def uploads_for_user(self, user_id: int, limit: int) -> list:
         """One H-Connect user's own uploads, newest first (the app's Calls page)."""
         rows = self._conn().execute(
-            f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE hc_user_id = ? ORDER BY id DESC LIMIT ?",
+            f"SELECT {self._UPLOAD_COLUMNS} FROM uploads WHERE hc_user_id = ? AND deleted_at IS NULL "
+            "ORDER BY id DESC LIMIT ?",
             (user_id, limit)).fetchall()
         return [self._upload_dict(r) for r in rows]
+
+    # ------------------------------------------------------------------ delete
+
+    def delete_upload(self, upload_id: int, user_id: int) -> bool:
+        """Deletes one of a user's own uploads: the recording and its metadata file are removed, the
+        row stays (marked deleted, call details cleared) so a retry of the same upload is not stored
+        again. False if there is no such upload for this user (or it was already deleted)."""
+        conn = self._conn()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT stored_path FROM uploads WHERE id = ? AND hc_user_id = ? AND deleted_at IS NULL",
+                (upload_id, user_id)).fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute(
+                """UPDATE uploads SET deleted_at = ?, phone_number = NULL, contact_name = NULL,
+                   fields_json = NULL WHERE id = ?""",
+                (datetime.now(timezone.utc).isoformat(), upload_id))
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        # The files only once the row says deleted: a crash in between leaves files, never a live
+        # row without its recording.
+        if row[0]:
+            path = os.path.join(self.dir, row[0])
+            _remove(path)
+            _remove(os.path.splitext(path)[0] + ".json")
+        return True
 
     # ------------------------------------------------------------------ save
 
@@ -243,13 +285,20 @@ class Store:
         try:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT stored_path, size, sha256, id FROM uploads WHERE client_ref = ?", (ref,)
+                "SELECT stored_path, size, sha256, id, deleted_at FROM uploads WHERE client_ref = ?", (ref,)
             ).fetchone()
             if row:
                 conn.execute("ROLLBACK")
                 _remove(tmp_path)
                 _remove(meta_tmp)
-                return self._duplicate_receipt(*row)
+                if row[4]:
+                    # Deleted by its owner: not stored again. The receipt matches what was sent, so
+                    # the phone stops retrying (and drops its copy, as the owner wanted the call gone).
+                    # "duplicate" so every app version accepts it; "deleted" says why nothing is stored.
+                    return {"status": "duplicate", "deleted": True, "upload_id": row[3], "stored_as": None,
+                            "size": file_info["size"], "sha256": file_info["sha256"],
+                            "metadata_sha256": hashlib.sha256(metadata_bytes).hexdigest()}
+                return self._duplicate_receipt(*row[:4])
 
             user_dir = user_dirname(identity)
             recorded = parse_time(fields.get("recorded_at")) or datetime.now().astimezone()

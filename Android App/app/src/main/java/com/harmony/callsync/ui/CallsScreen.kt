@@ -101,6 +101,9 @@ internal fun CallsScreen(page: PageCtx, sync: SyncState, openCallId: Long?, onOp
     var linking by remember { mutableStateOf<Call?>(null) }
 
     val ctx = LocalContext.current
+    val settings = remember { AppSettings(ctx) }
+    // Recordings on this phone whose call was deleted: hidden from the list.
+    var deletedKeys by remember { mutableStateOf(settings.deletedCallKeys) }
     var fromServer by remember { mutableStateOf(false) }
     LaunchedEffect(reloads, page.session.accessToken) {
         when (val r = HConnectApi.calls(page.base, page.session)) {
@@ -117,7 +120,7 @@ internal fun CallsScreen(page: PageCtx, sync: SyncState, openCallId: Long?, onOp
         }
     }
 
-    val items = remember(s.recent, calls) { join(s.recent, calls) }
+    val items = remember(s.recent, calls, deletedKeys) { join(s.recent.filter { it.key !in deletedKeys }, calls) }
     // Opened from a task ("Open call") or a notification.
     LaunchedEffect(openCallId, items) {
         if (openCallId != null) {
@@ -127,7 +130,13 @@ internal fun CallsScreen(page: PageCtx, sync: SyncState, openCallId: Long?, onOp
     }
 
     open?.let { item ->
-        CallDetailPage(page, sync, item, onBack = { open = null; reloads++ }, onLinkPo = { linking = it })
+        CallDetailPage(page, sync, item, onBack = { open = null; reloads++ }, onLinkPo = { linking = it },
+            onDeleted = {
+                val gone = item.call?.id
+                calls = calls.filter { it.id != gone }
+                deletedKeys = settings.deletedCallKeys
+                open = null; reloads++
+            })
     } ?: run {
         val shown = items.filter {
             when (filter) {
@@ -296,13 +305,16 @@ private fun statusText(e: RecordingEntry) = when (e.status) {
 // ---------------------------------------------------------------------------- call details
 
 @Composable
-private fun CallDetailPage(page: PageCtx, sync: SyncState, item: CallItem, onBack: () -> Unit, onLinkPo: (Call) -> Unit) {
+private fun CallDetailPage(page: PageCtx, sync: SyncState, item: CallItem, onBack: () -> Unit, onLinkPo: (Call) -> Unit,
+                           onDeleted: () -> Unit) {
     BackHandler(onBack = onBack)
     HideBottomBar(page)
     val h = LocalHc.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var call by remember { mutableStateOf(item.call) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var state by remember { mutableStateOf<LoadState>(if (item.call != null) LoadState.Loading else LoadState.Ready) }
     var transcript by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
@@ -342,6 +354,8 @@ private fun CallDetailPage(page: PageCtx, sync: SyncState, item: CallItem, onBac
                 if (phone != null) CircleButton(R.drawable.hc_phone, "Call back", {
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))) }
                 })
+                // Only calls that reached a server: a recording still waiting to upload has nothing to delete.
+                if (c != null || e?.serverId != null) CircleButton(R.drawable.hc_trash, "Delete call", { if (!deleting) confirmDelete = true })
             }
         }
         item {
@@ -466,6 +480,44 @@ private fun CallDetailPage(page: PageCtx, sync: SyncState, item: CallItem, onBac
         }
     }
 
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this call?") },
+            text = {
+                Text(if (c != null && !c.fromServer && c.taskCount + c.tasks.size > 0)
+                    "The recording, transcript, summary and the tasks created from this call will be deleted. This can't be undone."
+                    else "The recording, transcript and summary will be deleted. This can't be undone.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    deleting = true
+                    scope.launch {
+                        val uploadId = c?.uploadId ?: e?.serverId
+                        // H-Connect first: it holds the call and its tasks. Then our server's recording.
+                        val r = if (c != null && !c.fromServer) {
+                            HConnectApi.deleteCall(page.base, page.session, c.id).also { hc ->
+                                if (hc is HConnectApi.Result.Ok && uploadId != null) ServerCalls.delete(ctx, page.session, uploadId)
+                            }
+                        } else if (uploadId != null) ServerCalls.delete(ctx, page.session, uploadId)
+                        else HConnectApi.Result.Ok(Unit)
+                        deleting = false
+                        when (r) {
+                            is HConnectApi.Result.Ok -> {
+                                e?.let { AppSettings(ctx).markCallDeleted(it.key) }
+                                page.say("Call deleted")
+                                onDeleted()
+                            }
+                            HConnectApi.Result.SignInNeeded -> page.onSignInNeeded()
+                            else -> page.say(actionError(r, "delete calls"))
+                        }
+                    }
+                }) { Text("Delete", color = h.red) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = h.text2) } },
+        )
+    }
     if (transcript && c != null) TranscriptSheet(c, page.session.label) { transcript = false }
     if (adding && c != null) {
         AddCallTaskDialog(onDismiss = { adding = false }) { title ->

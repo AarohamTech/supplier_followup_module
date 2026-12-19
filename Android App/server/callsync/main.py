@@ -7,6 +7,7 @@ Endpoints (unchanged from the old server, so every app version keeps working):
     GET  /app/download  the newest APK   (token header, or ?token=... for phone browsers)
     GET  /me/recordings/{upload_id}  the caller's own recording, for playback (H-Connect token)
     GET  /me/calls[/{upload_id}]     the caller's own calls: transcript, summary, AI tasks (H-Connect token)
+    DELETE /me/calls/{upload_id}     delete one of the caller's own calls: recording, metadata, analysis
     GET  /get           public download page for the latest app version; /get/app.apk the APK   (no token)
     GET  /health        liveness + readiness: database reachable and disk not full   (no token)
 
@@ -43,7 +44,8 @@ from . import __version__
 from .config import get_settings
 from .hconnect import HConnectUnavailable, Identity, Rejected, Verifier
 from .releases import PUBLIC_FIELDS, latest_release, releases_dir
-from .storage import Store
+from .storage import Store, parse_time
+from datetime import datetime, timedelta, timezone
 from .upload_parser import METADATA_PART, BadUpload, UploadParser
 
 log = logging.getLogger("callsync")
@@ -228,6 +230,31 @@ async def upload(request: Request):
         _Load.active_uploads -= 1
 
 
+OLD_APP_BEFORE = (1, 7, 5)          # versions before this may upload old recordings
+OLD_APP_MAX_AGE = timedelta(days=2)  # ...so from them, only recordings up to this old are accepted
+
+
+def _version(text: str) -> tuple:
+    try:
+        return tuple(int(x) for x in (text or "").strip().split(".")[:3])
+    except ValueError:
+        return ()
+
+
+def _old_recording_from_old_app(fields: dict) -> str:
+    """Reason to refuse, or "" to accept. Only apps older than 1.7.5 (no version = very old app)."""
+    if _version(fields.get("app_version", "")) >= OLD_APP_BEFORE:
+        return ""
+    when = parse_time(fields.get("recorded_at")) or parse_time(fields.get("call_started_at"))
+    if when is None:
+        return ""
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - when <= OLD_APP_MAX_AGE:
+        return ""
+    return "recording is more than 2 days old: update the app (only recent calls are uploaded)"
+
+
 async def _receive(request: Request, parser: UploadParser, identity):
     ip = client_ip(request)
     total = 0
@@ -275,6 +302,12 @@ async def _receive(request: Request, parser: UploadParser, identity):
     client_sha = (fields.get("sha256") or "").strip().lower()
     if client_sha and client_sha != file_info["sha256"]:
         return error(request, 422, "checksum mismatch: file was damaged in transit, please retry")
+
+    # App versions before 1.7.5 could upload a phone's whole recording history. Refuse their old
+    # recordings: 422 is final for the phone (it keeps the file, stops retrying, deletes nothing).
+    too_old = _old_recording_from_old_app(fields)
+    if too_old:
+        return error(request, 422, too_old)
 
     receipt = await run_in_threadpool(store.save, fields, parser.take_file(), metadata_bytes, identity)
 
@@ -449,6 +482,28 @@ async def my_call(request: Request, upload_id: int):
     async with httpx.AsyncClient() as client:
         view = await _pipeline_view(client, upload_id)
     return _app_call(row, view, full=True)
+
+
+@app.delete("/me/calls/{upload_id}")
+async def delete_my_call(request: Request, upload_id: int):
+    """Delete one of the caller's own calls: the recording and its metadata file are removed, and the
+    pipeline drops its transcript and analysis. Anyone else's id gets 404. H-Connect's copy of the
+    call is deleted by the app with DELETE /api/me/calls/{id} (it keeps a tombstone, so a later push
+    from the pipeline cannot bring it back)."""
+    caller, refused = await _own_call_rows(request)
+    if refused:
+        return refused
+    if not await run_in_threadpool(store.delete_upload, upload_id, caller.user_id):
+        return JSONResponse({"error": "call not found"}, status_code=404)
+    if PIPELINE_URL and settings.service_token:
+        try:
+            async with httpx.AsyncClient() as client:
+                await client.delete(f"{PIPELINE_URL}/v1/calls/{upload_id}",
+                                    headers={"Authorization": f"Bearer {settings.service_token}"}, timeout=10)
+        except Exception as e:   # pipeline down: the recording is gone, its results stay until cleaned
+            log.warning(f"pipeline could not drop upload {upload_id}: {e}")
+    log.info(f"{client_ip(request)}  DELETED upload {upload_id} by user {caller.user_id}")
+    return {"ok": True, "id": upload_id}
 
 
 @app.get("/app/latest")

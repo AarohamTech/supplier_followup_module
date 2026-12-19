@@ -32,6 +32,26 @@ object ServerCalls {
     suspend fun detail(context: Context, s: Session, uploadId: Long) =
         get(context, s, "/me/calls/$uploadId") { body -> HConnectApi.parseCall(JSONObject(body))!! }
 
+    /** Delete one of the user's own calls on our server: recording, metadata, transcript, analysis.
+     *  Already gone (404) counts as done. */
+    suspend fun delete(context: Context, s: Session, uploadId: Long): HConnectApi.Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder().url(base(context) + "/me/calls/$uploadId")
+                    .header("Authorization", "Bearer ${s.accessToken}").delete().build()
+                client.newCall(req).execute().use { resp ->
+                    when {
+                        resp.isSuccessful || resp.code == 404 -> HConnectApi.Result.Ok(Unit)
+                        resp.code == 401 -> HConnectApi.Result.SignInNeeded
+                        resp.code == 405 -> HConnectApi.Result.NotAvailable   // server not updated yet
+                        else -> HConnectApi.Result.Failure("The server couldn't delete the recording (HTTP ${resp.code})")
+                    }
+                }
+            } catch (e: IOException) {
+                HConnectApi.Result.Failure("Can't reach the server. Check the internet connection.")
+            }
+        }
+
     private suspend fun <T> get(context: Context, s: Session, path: String, parse: (String) -> T): HConnectApi.Result<T> =
         withContext(Dispatchers.IO) {
             try {

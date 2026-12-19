@@ -169,6 +169,14 @@ object HConnectApi {
 
     suspend fun callDetail(base: String, s: Session, id: Long) = get(base, s, "/api/me/calls/$id") { parseCall(it as JSONObject)!! }
 
+    /** Delete one of the user's calls and the tasks it created (owner or admin). */
+    suspend fun deleteCall(base: String, s: Session, id: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val url = (base.trim().trimEnd('/') + "/api/me/calls/$id").toHttpUrlOrNull()
+                ?: return@withContext Result.Failure("The H-Connect server address is not valid")
+            call(Request.Builder().url(url).header("Authorization", "Bearer ${s.accessToken}").header("Accept", "application/json").delete().build()) { }
+        }
+
     suspend fun linkCallToPo(base: String, s: Session, id: Long, poNumber: String) =
         post(base, s, "/api/me/calls/$id/link-po", JSONObject().put("po_number", poNumber))
 

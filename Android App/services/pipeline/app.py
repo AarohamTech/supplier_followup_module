@@ -5,6 +5,7 @@ serves the results.
     GET /v1/status                    per-stage counts (pending / done / failed / skipped) and cost
     GET /v1/calls?after=0&limit=50    calls with short results (preview, sentiment, summary, mood)
     GET /v1/calls/{upload_id}         everything for one call: transcript, sentiment, tasks
+    DELETE /v1/calls/{upload_id}      forget a call its owner deleted
 
 Auth on /v1/*: "Authorization: Bearer <SERVICE_TOKEN>". One process: the worker threads live here.
 """
@@ -71,3 +72,12 @@ async def call(request: Request, upload_id: int):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     view = await run_in_threadpool(store.call_view, upload_id)
     return view if view else JSONResponse({"error": "no such call"}, status_code=404)
+
+
+@app.delete("/v1/calls/{upload_id}")
+async def delete_call(request: Request, upload_id: int):
+    """The owner deleted the call (upload-api DELETE /me/calls/{id}): drop its transcript and results."""
+    if not _authorized(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    deleted = await run_in_threadpool(store.delete_call, upload_id)
+    return {"ok": True, "deleted": deleted}
