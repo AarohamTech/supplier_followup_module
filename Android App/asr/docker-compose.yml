@@ -1,0 +1,32 @@
+# The transcription model as its own container. The worker (systemd user service callsync-asr) calls it
+# at http://127.0.0.1:8100. The port is published on localhost only: nothing outside the server reaches it.
+#
+#   cd ~/asr && docker compose up -d --build
+#   docker compose logs -f callasr-api
+#   curl -s http://127.0.0.1:8100/health
+#
+# api.env (chmod 600, not in the repository) holds: CALLASR_API_TOKEN=<long random string>
+# The worker reads the same file, so both sides always have the same token (deploy/callsync-asr.service).
+services:
+  callasr-api:
+    build: .
+    image: callasr-api:latest
+    container_name: callasr-api
+    restart: unless-stopped
+    env_file: api.env
+    ports:
+      - "127.0.0.1:8100:8100"
+    volumes:
+      - ./models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    # a long call can take a minute on the GPU; give the one in progress time to finish on stop
+    stop_grace_period: 120s
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}

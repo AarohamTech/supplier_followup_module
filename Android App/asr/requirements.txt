@@ -1,0 +1,13 @@
+# callasr: Marathi call transcription (IndicConformer 600M, ONNX on the GPU). Python 3.12.
+torch
+torchaudio
+onnxruntime-gpu
+nvidia-curand>=10.4,<11   # onnxruntime's CUDA provider needs it; torch does not ship it
+silero-vad
+numpy
+huggingface_hub
+transformers              # the model's own loader code (model_onnx.py) imports it
+tqdm
+jiwer
+pyannote.audio            # speaker separation (diarize.py); model gated on Hugging Face, kept in /models
+anthropic                 # task extraction through the Claude API (tasks.py)

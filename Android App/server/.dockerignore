@@ -1,0 +1,6 @@
+callsync_data
+callsync_server.py
+deploy
+tools
+**/__pycache__
+*.env

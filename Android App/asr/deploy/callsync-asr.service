@@ -1,0 +1,35 @@
+# systemd user service: transcribes every uploaded call (GPU), next to the upload server.
+# Install: cp callsync-asr.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#          systemctl --user enable --now callsync-asr
+# Logs:    journalctl --user -u callsync-asr -f
+# Status:  ~/asr/.venv/bin/python -m callasr status --data-dir ~/callsync/callsync_data
+[Unit]
+Description=Call Recording Sync - automatic transcription (IndicConformer, GPU)
+After=network-online.target callsync.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/asr
+# The model runs in the callasr-api container (docker-compose.yml); this service only queues the
+# recordings, sends them to the API, saves transcripts and runs the task step. If the container is
+# down or restarting, it waits (10 s doubling to 5 min) and nothing is lost or marked failed.
+ExecStart=%h/asr/.venv/bin/python -m callasr worker --data-dir %h/callsync/callsync_data --asr-url http://127.0.0.1:8100
+Restart=always
+RestartSec=10
+# SIGTERM: finishes the recording in progress, then exits.
+TimeoutStopSec=300
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONWARNINGS=ignore::FutureWarning
+# The model is already on disk: never depend on huggingface.co being reachable to start.
+Environment=HF_HUB_OFFLINE=1
+# Task extraction (LLM via OpenRouter): OPENROUTER_API_KEY=..., optional CALLASR_LLM_MODEL=...
+# Lives only on the server (chmod 600), never in the repository. Missing file = tasks off.
+EnvironmentFile=-%h/asr/llm.env
+# CALLASR_API_TOKEN, shared with the container
+EnvironmentFile=%h/asr/api.env
+# Lower CPU priority than the upload server, so uploads always come first.
+Nice=5
+
+[Install]
+WantedBy=default.target

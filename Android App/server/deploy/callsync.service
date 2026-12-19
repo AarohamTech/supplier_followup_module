@@ -1,0 +1,25 @@
+# systemd user service for the Call Recording Sync server (FastAPI).
+# Install (no sudo needed; needs `loginctl enable-linger <user>` once so it runs without a login):
+#   cp callsync.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now callsync
+# Logs: journalctl --user -u callsync -f
+[Unit]
+Description=Call Recording Sync upload server (FastAPI)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/callsync
+ExecStart=%h/callsync/.venv/bin/python -m callsync serve --port 8090 --workers 4 --data-dir %h/callsync/callsync_data
+Restart=always
+RestartSec=3
+# Uploads in progress get up to 60 s to finish on stop/restart (uvicorn graceful shutdown).
+TimeoutStopSec=90
+# Each upload in progress holds a socket and a file open.
+LimitNOFILE=65536
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+
+[Install]
+WantedBy=default.target
