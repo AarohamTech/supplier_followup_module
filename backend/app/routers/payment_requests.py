@@ -21,17 +21,7 @@ from sqlalchemy.orm import Session
 from ..core.deps import get_account_processor, get_current_employee, get_current_user
 from ..database import get_db
 from ..models.user import User
-from ..schemas.payment_request import (
-    ApproveIn,
-    AssignIn,
-    PaymentRequestCreate,
-    PaymentRequestUpdate,
-    PaymentUpdateIn,
-    RejectIn,
-    RemarksIn,
-    StatusRemarksIn,
-    VersionIn,
-)
+from ..schemas.payment_request import CellEditIn, PaymentRequestCreate, PaymentRequestUpdate, VersionIn
 from ..services import attachment_service
 from ..services import payment_request_service as svc
 from .attachments import attachment_response
@@ -60,14 +50,14 @@ def _requester_router(prefix: str, user_dep: Callable[..., User], tags: list[str
 
     @router.get("")
     def list_mine(
-        stage: Optional[str] = None,
+        view: Optional[str] = None,
         q: Optional[str] = None,
         page: int = 1,
         size: int = 50,
         user: User = Depends(user_dep),
         db: Session = Depends(get_db),
     ) -> dict:
-        return svc.list_own(db, user, stage=(stage or "").upper() or None, q=q, page=page, size=size)
+        return svc.list_own(db, user, view=(view or "").upper() or None, q=q, page=page, size=size)
 
     @router.get("/po-options")
     def po_options(q: Optional[str] = None, user: User = Depends(user_dep), db: Session = Depends(get_db)) -> list:
@@ -102,17 +92,15 @@ def _requester_router(prefix: str, user_dep: Callable[..., User], tags: list[str
     @router.post("/{request_id}/attachments", status_code=201)
     async def upload(
         request_id: int,
-        doc_kind: str = Form(...),
+        doc_kind: str = Form("PO"),
         file: UploadFile = File(...),
         user: User = Depends(user_dep),
         db: Session = Depends(get_db),
     ) -> dict:
         data = await _read_upload(file)
-        if (doc_kind or "").upper() not in ("PO", "SUPPORTING"):
-            raise HTTPException(422, "Requesters can attach PO or supporting documents.")
         r = _run(lambda: svc.get_own(db, user, request_id))
-        if r.stage not in svc.REQUESTER_EDITABLE:
-            raise HTTPException(400, "Documents can be added while the request is a draft or sent back for correction.")
+        if not svc.requester_can_edit(r):
+            raise HTTPException(400, "Documents can be added while the request is a draft or marked Wrong Details.")
         try:
             att = svc.add_attachment(db, user, r, kind=doc_kind, data=data, filename=file.filename,
                                      content_type=file.content_type)
@@ -153,13 +141,13 @@ def _filters(
     requested_by: Optional[str] = None,
     company: Optional[str] = None,
     supplier: Optional[str] = None,
+    customer: Optional[str] = None,
     po: Optional[str] = None,
-    assigned_to: Optional[str] = None,
+    sale_bill: Optional[str] = None,
+    edited_by: Optional[str] = None,
     gst_status: Optional[str] = None,
-    verification_status: Optional[str] = None,
-    approval_status: Optional[str] = None,
+    sunil_status: Optional[str] = None,
     payment_status: Optional[str] = None,
-    stage: Optional[str] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
 ) -> dict[str, Any]:
@@ -177,8 +165,8 @@ def summary(f: dict = Depends(_filters), db: Session = Depends(get_db)) -> dict:
 def list_requests(
     f: dict = Depends(_filters),
     page: int = 1,
-    size: int = Query(50, le=200),
-    sort: str = "-updated",
+    size: int = Query(100, le=500),
+    sort: str = "-timestamp",
     db: Session = Depends(get_db),
 ) -> dict:
     return _run(lambda: svc.list_for_account(db, f, page=page, size=size, sort=sort))
@@ -192,7 +180,7 @@ def changes(db: Session = Depends(get_db)) -> dict:
 @account_router.get("/export")
 def export(f: dict = Depends(_filters), db: Session = Depends(get_db)) -> StreamingResponse:
     data = _run(lambda: svc.export_xlsx(db, f))
-    name = f"account-workload-{date.today().isoformat()}.xlsx"
+    name = f"advance-payment-sheet-{date.today().isoformat()}.xlsx"
     return StreamingResponse(
         iter([data]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -200,109 +188,34 @@ def export(f: dict = Depends(_filters), db: Session = Depends(get_db)) -> Stream
     )
 
 
-def _account_detail(db: Session, request_id: int, user: User) -> dict:
-    r = _run(lambda: svc.get(db, request_id))
-    if r.stage == "DRAFT":
-        raise HTTPException(404, "Payment request not found.")
+@account_router.get("/requests/{request_id}")
+def account_detail(request_id: int, user: User = Depends(get_account_processor), db: Session = Depends(get_db)) -> dict:
+    r = _run(lambda: svc.get_on_sheet(db, request_id))
     return svc.detail_out(db, r, user, as_account=True)
 
 
-@account_router.get("/requests/{request_id}")
-def account_detail(request_id: int, user: User = Depends(get_account_processor), db: Session = Depends(get_db)) -> dict:
-    return _account_detail(db, request_id, user)
-
-
-def _act(db: Session, user: User, request_id: int, fn: Callable[[], Any]) -> dict:
-    _run(fn)
-    db.expire_all()
-    return _account_detail(db, request_id, user)
-
-
-@account_router.post("/requests/{request_id}/start-review")
-def start_review(request_id: int, body: VersionIn, user: User = Depends(get_account_processor),
-                 db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.start_review(db, user, request_id, body.version))
-
-
-@account_router.post("/requests/{request_id}/checks/{key}")
-def set_check(request_id: int, key: str, body: StatusRemarksIn, user: User = Depends(get_account_processor),
+@account_router.patch("/requests/{request_id}")
+def edit_cell(request_id: int, body: CellEditIn, user: User = Depends(get_account_processor),
               db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id,
-                lambda: svc.set_check(db, user, request_id, key, body.status, body.remarks, body.version))
-
-
-@account_router.post("/requests/{request_id}/gst")
-def set_gst(request_id: int, body: StatusRemarksIn, user: User = Depends(get_account_processor),
-            db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id,
-                lambda: svc.set_gst(db, user, request_id, body.status, body.remarks, body.version))
-
-
-@account_router.post("/requests/{request_id}/verify")
-def mark_verified(request_id: int, body: RemarksIn, user: User = Depends(get_account_processor),
-                  db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.mark_verified(db, user, request_id, body.remarks, body.version))
-
-
-@account_router.post("/requests/{request_id}/remarks")
-def add_remark(request_id: int, body: RemarksIn, user: User = Depends(get_account_processor),
-               db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.add_remark(db, user, request_id, body.remarks or "", body.version))
-
-
-@account_router.post("/requests/{request_id}/correction")
-def request_correction(request_id: int, body: RemarksIn, user: User = Depends(get_account_processor),
-                       db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id,
-                lambda: svc.request_correction(db, user, request_id, body.remarks or "", body.version))
-
-
-@account_router.post("/requests/{request_id}/approve")
-def approve(request_id: int, body: ApproveIn, user: User = Depends(get_account_processor),
-            db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id,
-                lambda: svc.approve(db, user, request_id, body.approved_amount, body.remarks, body.version))
-
-
-@account_router.post("/requests/{request_id}/reject")
-def reject(request_id: int, body: RejectIn, user: User = Depends(get_account_processor),
-           db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.reject(db, user, request_id, body.reason, body.version))
-
-
-@account_router.post("/requests/{request_id}/reopen")
-def reopen(request_id: int, body: RemarksIn, user: User = Depends(get_account_processor),
-           db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.reopen(db, user, request_id, body.remarks or "", body.version))
-
-
-@account_router.post("/requests/{request_id}/assign")
-def assign(request_id: int, body: AssignIn, user: User = Depends(get_account_processor),
-           db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.assign(db, user, request_id, body.assignee_id, body.version))
-
-
-@account_router.post("/requests/{request_id}/payment")
-def update_payment(request_id: int, body: PaymentUpdateIn, user: User = Depends(get_account_processor),
-                   db: Session = Depends(get_db)) -> dict:
-    return _act(db, user, request_id, lambda: svc.update_payment(
-        db, user, request_id, status=body.status, amount=body.amount, payment_date=body.payment_date,
-        reference=body.reference, remarks=body.remarks, attachment_ids=body.attachment_ids, version=body.version,
-    ))
+    """Edit one sheet cell. `expected` is the value the user saw; if the cell
+    changed since, 409 (the client reloads the sheet)."""
+    check = "expected" in body.model_fields_set
+    r = _run(lambda: svc.update_cell(db, user, request_id, body.field, body.value,
+                                     expected=body.expected, check_expected=check))
+    db.refresh(r)
+    return svc.row_out(r, svc.attachments_for(db, [r.id]).get(r.id, []))
 
 
 @account_router.post("/requests/{request_id}/attachments", status_code=201)
 async def account_upload(
     request_id: int,
-    doc_kind: str = Form(...),
+    doc_kind: str = Form("PO"),
     file: UploadFile = File(...),
     user: User = Depends(get_account_processor),
     db: Session = Depends(get_db),
 ) -> dict:
     data = await _read_upload(file)
-    r = _run(lambda: svc.get(db, request_id))
-    if r.stage == "DRAFT":
-        raise HTTPException(404, "Payment request not found.")
+    r = _run(lambda: svc.get_on_sheet(db, request_id))
     try:
         att = svc.add_attachment(db, user, r, kind=doc_kind, data=data, filename=file.filename,
                                  content_type=file.content_type)
@@ -315,8 +228,6 @@ async def account_upload(
 
 @account_router.get("/requests/{request_id}/attachments/{attachment_id}/download")
 def account_download(request_id: int, attachment_id: int, db: Session = Depends(get_db)) -> Response:
-    r = _run(lambda: svc.get(db, request_id))
-    if r.stage == "DRAFT":
-        raise HTTPException(404, "Payment request not found.")
+    _run(lambda: svc.get_on_sheet(db, request_id))
     att = _run(lambda: svc.attachment_of(db, request_id, attachment_id))
     return attachment_response(att)

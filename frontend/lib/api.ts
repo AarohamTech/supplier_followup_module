@@ -122,6 +122,7 @@ import type {
   CallOwner,
   CallView,
   PaymentRequestDetail,
+  PaymentRequestRow,
   PaymentRequestInput,
   PaymentRequestPage,
   PaymentPoOption,
@@ -1842,7 +1843,7 @@ function qs(params: Record<string, string | number | undefined | null>): string 
 
 export function paymentRequestApi(base: PaymentRequesterBase) {
   return {
-    list: (p: { stage?: string; q?: string; page?: number; size?: number } = {}) =>
+    list: (p: { view?: string; q?: string; page?: number; size?: number } = {}) =>
       http<PaymentRequestPage>(`${base}${qs(p)}`),
     poOptions: (q?: string) => http<PaymentPoOption[]>(`${base}/po-options${qs({ q })}`),
     get: (id: number) => http<PaymentRequestDetail>(`${base}/${id}`),
@@ -1865,7 +1866,6 @@ export function paymentRequestApi(base: PaymentRequesterBase) {
 
 // ─── Account Workload Report (role `account` + admin) ─────────────────────
 const AW = "/api/account-workload";
-type V = { version?: number };
 
 export const accountWorkloadApi = {
   summary: (f: AccountWorkloadFilters) => http<AccountWorkloadSummary>(`${AW}/summary${qs(f)}`),
@@ -1874,8 +1874,11 @@ export const accountWorkloadApi = {
   changes: () => http<{ token: string }>(`${AW}/changes`),
   exportUrl: (f: AccountWorkloadFilters) => `${AW}/export${qs(f)}`,
   get: (id: number) => http<PaymentRequestDetail>(`${AW}/requests/${id}`),
-  act: <B extends V>(id: number, action: string, body: B) =>
-    http<PaymentRequestDetail>(`${AW}/requests/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),
+  /** Edit one sheet cell. `expected` = the value the user saw (409 if it changed since). */
+  editCell: (id: number, field: string, value: unknown, expected: unknown) =>
+    http<PaymentRequestRow>(`${AW}/requests/${id}`, {
+      method: "PATCH", body: JSON.stringify({ field, value, expected }),
+    }),
   upload: (id: number, kind: PaymentDocKind, file: File) => {
     const body = new FormData();
     body.append("doc_kind", kind);

@@ -4,81 +4,89 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeader from "@/components/layout/PageHeader";
 import Pager from "@/components/ui/Pager";
-import { ClipboardCheck, Download, ListFilter, Loader2, RefreshCw, Search, X } from "@/components/icons";
+import { ClipboardCheck, Download, History as HistoryIcon, ListFilter, Loader2, RefreshCw, Search, X } from "@/components/icons";
 import { downloadXlsx } from "@/components/reports/WorkloadShared";
 import { accountWorkloadApi } from "@/lib/api";
-import { fmtDate, fmtDateTime } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type {
   AccountWorkloadFilters,
   AccountWorkloadSummary,
+  PaymentRequestDetail,
   PaymentRequestRow,
 } from "@/lib/types";
 import AccountCharts from "./AccountCharts";
-import AccountRequestPanel from "./AccountRequestPanel";
-import { StageBadge, StatusBadge, errMsg, money } from "./shared";
+import {
+  AccountColumns,
+  Drawer,
+  History,
+  PoPiFiles,
+  RequestInfo,
+  SHEET_OPTIONS,
+  Section,
+  type SheetChoiceField,
+  TONE,
+  errMsg,
+  isConflict,
+  money,
+  sheetOption,
+} from "./shared";
 
-const PAGE_SIZE = 50;
-// The page polls a cheap change token, and only reloads the report when it moves.
+const PAGE_SIZE = 100;
+// The page polls a cheap change token, and only reloads the sheet when it moves.
 const POLL_MS = 20_000;
+const CUST_BILL_SUGGESTIONS = ["Payment Received", "NOT YET RECEIVED"];
 
 type FilterKey = keyof AccountWorkloadFilters;
+type CellKind = "readonly" | "date" | "text" | "longtext" | "amount" | "days" | "choice" | "files";
+type Col = { field: string; label: string; kind: CellKind; width: number; account?: boolean; sort?: string };
 
-/** Card → the filter it applies when clicked. */
-const CARDS: { key: keyof AccountWorkloadSummary["cards"]; label: string; filter: AccountWorkloadFilters; tone?: string; hint?: string }[] = [
-  { key: "total", label: "Total Payment Requests", filter: {} },
-  { key: "new", label: "New Requests", filter: { stage: "NEW" }, tone: "text-blue-600" },
-  { key: "pending_verification", label: "Pending Verification", filter: { stage: "NEW,IN_VERIFICATION" }, tone: "text-amber-600", hint: "New + in verification" },
-  { key: "gst_pending", label: "GST Verification Pending", filter: { gst_status: "PENDING", stage: "NEW,IN_VERIFICATION,CORRECTION_REQUIRED" }, tone: "text-amber-600" },
-  { key: "approval_pending", label: "Approval Pending", filter: { stage: "APPROVAL_PENDING" }, tone: "text-amber-600" },
-  { key: "approved", label: "Approved Requests", filter: { approval_status: "APPROVED" }, tone: "text-emerald-600" },
-  { key: "rejected", label: "Rejected Requests", filter: { stage: "REJECTED" }, tone: "text-signal-red" },
-  { key: "payment_processing", label: "Payment Processing", filter: { stage: "PAYMENT_PROCESSING" }, tone: "text-cyan-600" },
-  { key: "completed", label: "Completed Payments", filter: { stage: "COMPLETED" } },
+/** The Google Sheet's columns, in its order (Email Address and Customer
+ *  Contact Person deliberately left out). `account` = filled in by Accounts. */
+const COLS: Col[] = [
+  { field: "submitted_at", label: "Timestamp", kind: "date", width: 150, sort: "timestamp" },
+  { field: "company_name", label: "COMPANY NAME", kind: "readonly", width: 170 },
+  { field: "supplier_name", label: "SUPPLIER NAME", kind: "text", width: 200, sort: "supplier" },
+  { field: "requested_amount", label: "AMOUNT", kind: "amount", width: 130, sort: "amount" },
+  { field: "material_description", label: "MATERIAL DESCRIPTION", kind: "longtext", width: 260 },
+  { field: "delivery_days", label: "DELIVERY TIME (DAYS ONLY)", kind: "days", width: 120 },
+  { field: "requested_by_name", label: "HARIOM PERSON", kind: "readonly", width: 150 },
+  { field: "customer_name", label: "CUSTOMER NAME", kind: "text", width: 180, sort: "customer" },
+  { field: "customer_po_no", label: "CUSTOMER PO NUMBER", kind: "text", width: 150 },
+  { field: "sale_bill_no", label: "SALE BILL NUMBER", kind: "text", width: 140 },
+  { field: "cust_bill_status", label: "CUST BILL STATUS", kind: "text", width: 170, account: true },
+  { field: "gst_status", label: "GST STATUS", kind: "choice", width: 140, account: true },
+  { field: "gst_remarks", label: "GST Remark", kind: "longtext", width: 210, account: true },
+  { field: "sunil_status", label: "SUNIL STATUS", kind: "choice", width: 150, account: true },
+  { field: "sunil_remarks", label: "SUNIL Remark", kind: "longtext", width: 210, account: true },
+  { field: "payment_status", label: "PAYMENT STATUS", kind: "choice", width: 130, account: true },
+  { field: "attachments", label: "PO / PI Attachment", kind: "files", width: 200 },
 ];
+const GRID_WIDTH = 150 + COLS.reduce((n, c) => n + c.width, 0);
 
-const SELECTS: { key: FilterKey; label: string; options: [string, string][] }[] = [
-  { key: "gst_status", label: "GST Status", options: [["PENDING", "Pending"], ["VERIFIED", "Verified"], ["REJECTED", "Rejected"]] },
-  {
-    key: "verification_status", label: "Verification Status",
-    options: [["PENDING", "Pending"], ["IN_REVIEW", "In Review"], ["VERIFIED", "Verified"], ["CORRECTION_REQUIRED", "Correction Required"], ["REJECTED", "Rejected"]],
-  },
-  { key: "approval_status", label: "Approval Status", options: [["PENDING", "Pending"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"]] },
-  {
-    key: "payment_status", label: "Payment Status",
-    options: [["PENDING", "Pending"], ["APPROVED", "Approved"], ["PAYMENT_INITIATED", "Payment Initiated"], ["PARTIALLY_PAID", "Partially Paid"], ["PAID", "Paid"], ["FAILED", "Failed"]],
-  },
-  {
-    key: "stage", label: "Stage",
-    options: [["NEW", "New"], ["IN_VERIFICATION", "In Verification"], ["CORRECTION_REQUIRED", "Correction Required"], ["APPROVAL_PENDING", "Approval Pending"], ["APPROVED", "Approved"], ["PAYMENT_PROCESSING", "Payment Processing"], ["COMPLETED", "Completed"], ["REJECTED", "Rejected"]],
-  },
+const PAY_CARDS: { key: "total" | "awaiting" | "done" | "not_done" | "double"; label: string; filter?: string; tone?: string }[] = [
+  { key: "total", label: "Total Requests" },
+  { key: "awaiting", label: "Awaiting Payment", filter: "BLANK", tone: "text-amber-600" },
+  { key: "done", label: "Payment DONE", filter: "DONE", tone: "text-emerald-600" },
+  { key: "not_done", label: "Payment NOT Done", filter: "NOT_DONE", tone: "text-signal-red" },
+  { key: "double", label: "DOUBLE", filter: "DOUBLE", tone: "text-violet-600" },
 ];
 
 const TEXTS: { key: FilterKey; label: string }[] = [
   { key: "request_no", label: "Request ID" },
-  { key: "requested_by", label: "Requested By" },
-  { key: "company", label: "Company" },
-  { key: "supplier", label: "Supplier" },
-  { key: "po", label: "PO Number" },
+  { key: "requested_by", label: "HARIOM PERSON" },
+  { key: "company", label: "COMPANY NAME" },
+  { key: "supplier", label: "SUPPLIER NAME" },
+  { key: "customer", label: "CUSTOMER NAME" },
+  { key: "po", label: "CUSTOMER PO / Supplier PO" },
+  { key: "sale_bill", label: "SALE BILL NUMBER" },
 ];
-
-function nextStep(r: PaymentRequestRow): string {
-  switch (r.stage) {
-    case "NEW":
-    case "IN_VERIFICATION":
-      return "Verify";
-    case "APPROVAL_PENDING":
-      return "Approve / Reject";
-    case "APPROVED":
-    case "PAYMENT_PROCESSING":
-      return "Update Payment";
-    case "CORRECTION_REQUIRED":
-      return "Awaiting requester";
-    default:
-      return "View";
-  }
-}
+const CHOICE_FILTERS: { key: SheetChoiceField; label: string }[] = [
+  { key: "gst_status", label: "GST STATUS" },
+  { key: "sunil_status", label: "SUNIL STATUS" },
+  { key: "payment_status", label: "PAYMENT STATUS" },
+];
 
 export default function AccountWorkload() {
   const { t } = useT();
@@ -88,7 +96,7 @@ export default function AccountWorkload() {
   const [rows, setRows] = useState<PaymentRequestRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [sort, setSort] = useState("-updated");
+  const [sort, setSort] = useState("-timestamp");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -96,28 +104,31 @@ export default function AccountWorkload() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [exporting, setExporting] = useState<"filtered" | "all" | null>(null);
   const token = useRef<string>("");
-  const [tokenState, setTokenState] = useState("");
+  const summaryTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const loadSummary = useCallback(async () => {
+    const s = await accountWorkloadApi.summary(filters);
+    setSummary(s);
+    token.current = s.change_token;
+  }, [filters]);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     try {
-      const [s, list] = await Promise.all([
-        accountWorkloadApi.summary(filters),
+      const [, list] = await Promise.all([
+        loadSummary(),
         accountWorkloadApi.list(filters, { page, size: PAGE_SIZE, sort }),
       ]);
-      setSummary(s);
       setRows(list.items);
       setTotal(list.total);
-      token.current = s.change_token;
-      setTokenState(s.change_token);
       setUpdatedAt(new Date());
-      setError(null);
+      if (!quiet) setError(null);
     } catch (e) {
       setError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, [filters, page, sort]);
+  }, [filters, page, sort, loadSummary]);
 
   useEffect(() => {
     void load();
@@ -165,24 +176,33 @@ export default function AccountWorkload() {
     if (id) setOpenId(id);
   }, []);
 
+  /** Save one cell. `expected` is what the user saw before editing it. */
+  const saveCell = useCallback(async (row: PaymentRequestRow, field: string, value: unknown, expected: unknown) => {
+    try {
+      const updated = await accountWorkloadApi.editCell(row.id, field, value, expected);
+      setRows((rs) => rs.map((r) => (r.id === updated.id ? updated : r)));
+      setError(null);
+      // Cards / charts follow shortly; batch quick successive edits.
+      clearTimeout(summaryTimer.current);
+      summaryTimer.current = setTimeout(() => void loadSummary().catch(() => undefined), 600);
+    } catch (e) {
+      setError(`${row.request_no} · ${errMsg(e)}`);
+      if (isConflict(e)) void load(true);
+      throw e;
+    }
+  }, [load, loadSummary]);
+
+  const upload = useCallback(async (row: PaymentRequestRow, file: File) => {
+    await accountWorkloadApi.upload(row.id, "PO", file);
+    await load(true);
+  }, [load]);
+
   const setFilter = (key: FilterKey, value: string | undefined) => {
     setFilters((f) => {
       const next = { ...f };
       if (value) next[key] = value;
       else delete next[key];
       return next;
-    });
-    setPage(1);
-  };
-
-  const applyCard = (f: AccountWorkloadFilters) => {
-    setFilters((cur) => {
-      const keep: AccountWorkloadFilters = {};
-      // Keep search / dates / employee / text filters; swap status-type filters.
-      (["q", "date_from", "date_to", "assigned_to", ...TEXTS.map((x) => x.key)] as FilterKey[]).forEach((k) => {
-        if (cur[k]) keep[k] = cur[k];
-      });
-      return { ...keep, ...f };
     });
     setPage(1);
   };
@@ -195,17 +215,16 @@ export default function AccountWorkload() {
 
   const activeCount = Object.keys(filters).length;
   const employeeName = useMemo(() => {
-    if (!filters.assigned_to) return null;
-    if (filters.assigned_to === "unassigned") return t("Unassigned");
-    return summary?.employees.find((e) => String(e.user_id) === filters.assigned_to)?.name ?? null;
-  }, [filters.assigned_to, summary, t]);
+    if (!filters.edited_by) return null;
+    return summary?.employees?.find((e) => String(e.user_id) === filters.edited_by)?.name ?? null;
+  }, [filters.edited_by, summary]);
 
   const doExport = async (which: "filtered" | "all") => {
     setExporting(which);
     try {
       await downloadXlsx(
         accountWorkloadApi.exportUrl(which === "all" ? {} : filters),
-        `account-workload-${which}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        `advance-payment-sheet-${which}-${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
     } catch (e) {
       setError(errMsg(e));
@@ -216,6 +235,7 @@ export default function AccountWorkload() {
 
   const toggleSort = (key: string) => setSort((s) => (s === `-${key}` ? key : `-${key}`));
   const sortMark = (key: string) => (sort === `-${key}` ? " ↓" : sort === key ? " ↑" : "");
+  const enabled = summary?.attachments_enabled ?? false;
 
   return (
     <div className="page-stack">
@@ -223,7 +243,7 @@ export default function AccountWorkload() {
         title={t("Account Workload Report")}
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
-            {t("Verify, approve and pay submitted payment requests.")}
+            {t("The advance payment sheet. Click a cell to edit it; every change is saved and logged.")}
             <span className="inline-flex items-center gap-1 text-xs text-brand-muted">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               {t("Live")}{updatedAt ? ` · ${t("updated")} ${updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
@@ -239,7 +259,7 @@ export default function AccountWorkload() {
               <span className="hidden sm:inline">{t("Refresh")}</span>
             </button>
             <button className="btn-outline h-9" onClick={() => void doExport("filtered")} disabled={exporting !== null}
-                    title={t("Export the requests matching the current filters")}>
+                    title={t("Export the rows matching the current filters")}>
               {exporting === "filtered" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
               <span className="hidden sm:inline">{activeCount ? t("Export filtered") : t("Export Excel")}</span>
             </button>
@@ -253,55 +273,81 @@ export default function AccountWorkload() {
         }
       />
 
-      {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{error}</div>}
+      {error && (
+        <div className="flex items-start justify-between gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red dark:bg-red-500/15">
+          <span>{error}</span>
+          <button className="shrink-0 opacity-70 hover:opacity-100" onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button>
+        </div>
+      )}
 
-      {/* ── Summary cards ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-9">
-        {CARDS.map((c) => {
-          const value = summary?.cards[c.key] ?? 0;
-          const active = c.key !== "total" && Object.entries(c.filter).every(([k, v]) => filters[k as FilterKey] === v);
+      {/* ── Summary cards (PAYMENT STATUS) ── */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {PAY_CARDS.map((c) => {
+          const value = summary?.cards?.[c.key] ?? 0;
+          const amount = summary?.amounts?.[c.key];
+          const active = c.filter ? filters.payment_status === c.filter : false;
           return (
             <button
               key={c.key}
-              onClick={() => (active ? applyCard({}) : applyCard(c.filter))}
-              title={c.hint ? t(c.hint) : undefined}
+              onClick={() => setFilter("payment_status", c.filter && !active ? c.filter : undefined)}
               className={cn("card px-3.5 py-3 text-left transition hover:ring-1 hover:ring-brand-border", active && "ring-2 ring-signal-red/50")}
             >
               <div className="text-[10px] font-semibold uppercase leading-tight tracking-wider text-brand-muted">{t(c.label)}</div>
               <div className={cn("mt-1 text-2xl font-semibold tabular-nums", value > 0 && c.tone ? c.tone : "text-brand-dark")}>
                 {summary ? value.toLocaleString() : <span className="skeleton inline-block h-6 w-8 rounded" />}
               </div>
+              <div className="mt-0.5 text-xs tabular-nums text-brand-muted">{summary ? money(amount ?? 0) : " "}</div>
             </button>
           );
         })}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {([
-          ["Total Requested Amount", summary?.amounts.requested],
-          ["Total Approved Amount", summary?.amounts.approved],
-          ["Total Paid Amount", summary?.amounts.paid],
-        ] as const).map(([label, v]) => (
-          <div key={label} className="card px-4 py-3">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-brand-muted">{t(label)}</div>
-            <div className="mt-1 text-xl font-semibold tabular-nums text-brand-dark">{summary ? money(v ?? 0) : "—"}</div>
-          </div>
-        ))}
-      </div>
+
+      {/* ── GST / SUNIL STATUS breakdown (click to filter) ── */}
+      {summary && (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {(["gst_status", "sunil_status"] as const).map((field) => (
+            <div key={field} className="card px-4 py-3">
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-brand-muted">
+                {t(field === "gst_status" ? "GST STATUS" : "SUNIL STATUS")}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(summary[field] ?? []).map((b) => {
+                  const active = filters[field] === b.value;
+                  const tone = sheetOption(field, b.value)?.tone ?? "grey";
+                  return (
+                    <button
+                      key={b.value}
+                      onClick={() => setFilter(field, active ? undefined : b.value)}
+                      title={money(b.amount)}
+                      className={cn("badge gap-1.5 whitespace-nowrap px-2.5 py-1 transition", TONE[tone],
+                        active ? "ring-2 ring-signal-red/50" : "hover:ring-1 hover:ring-brand-border",
+                        b.count === 0 && !active && "opacity-50")}
+                    >
+                      {b.value === "BLANK" ? t("Blank") : t(b.label)}
+                      <span className="font-semibold tabular-nums">{b.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* ── Filters ── */}
       <div className="card space-y-3 p-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[220px] flex-1">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
-            <input className="input pl-8" placeholder={t("Search request ID, PO, supplier, requester, GSTIN…")}
+            <input className="input pl-8" placeholder={t("Search supplier, customer, PO, sale bill, remarks…")}
                    value={draft.q ?? ""} onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))} />
           </div>
-          <select className="input w-auto" value={filters.assigned_to ?? ""} onChange={(e) => setFilter("assigned_to", e.target.value || undefined)}>
+          <select className="input w-auto" value={filters.edited_by ?? ""} onChange={(e) => setFilter("edited_by", e.target.value || undefined)}
+                  title={t("Rows this account employee has edited")}>
             <option value="">{t("All account employees")}</option>
-            {(summary?.employees ?? []).filter((e) => e.user_id != null).map((e) => (
+            {(summary?.employees ?? []).map((e) => (
               <option key={e.user_id} value={String(e.user_id)}>{e.name}{e.is_active ? "" : ` (${t("inactive")})`}</option>
             ))}
-            <option value="unassigned">{t("Unassigned")}</option>
           </select>
           <label className="flex items-center gap-1.5 text-xs text-brand-muted">
             {t("From")}
@@ -326,143 +372,85 @@ export default function AccountWorkload() {
               <input key={f.key} className="input" placeholder={t(f.label)} value={draft[f.key] ?? ""}
                      onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))} />
             ))}
-            {SELECTS.map((s) => (
+            {CHOICE_FILTERS.map((s) => (
               <select key={s.key} className="input" value={filters[s.key] ?? ""} onChange={(e) => setFilter(s.key, e.target.value || undefined)}>
                 <option value="">{t(s.label)}: {t("All")}</option>
-                {s.options.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+                {SHEET_OPTIONS[s.key].map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+                <option value="BLANK">{t("Blank")}</option>
               </select>
             ))}
           </div>
         )}
         {employeeName && (
-          <div className="text-xs text-brand-muted">{t("Showing work for")} <span className="font-semibold text-brand-dark">{employeeName}</span></div>
+          <div className="text-xs text-brand-muted">{t("Showing rows edited by")} <span className="font-semibold text-brand-dark">{employeeName}</span></div>
         )}
       </div>
 
-      {/* ── Employee-wise workload ── */}
-      {summary && (
-        <div className="table-shell">
-          <div className="border-b border-brand-border px-4 py-2.5 text-sm font-semibold text-brand-dark">{t("Employee-wise Account Workload")}</div>
-          <table className="w-full text-sm">
-            <thead className="bg-subtle/60">
-              <tr className="table-header text-left">
-                <th className="px-3 py-2">{t("Account Employee")}</th>
-                {["Assigned", "In Progress", "Pending Verification", "Approval Pending", "Approved", "Rejected", "Completed Payments"].map((h) => (
-                  <th key={h} className="px-3 py-2 text-right">{t(h)}</th>
-                ))}
-                <th className="px-3 py-2 text-right">{t("Paid Amount")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-brand-border">
-              {summary.employees.length === 0 ? (
-                <tr><td colSpan={9} className="px-3 py-6 text-center text-brand-muted">
-                  {t("No Account Department logins yet. An admin can create them on the Users page with the “account” role.")}
-                </td></tr>
-              ) : summary.employees.map((e) => {
-                const key = e.user_id == null ? "unassigned" : String(e.user_id);
-                const active = filters.assigned_to === key;
-                return (
-                  <tr key={key} className={cn("cursor-pointer hover:bg-subtle", active && "bg-subtle")}
-                      onClick={() => setFilter("assigned_to", active ? undefined : key)}>
-                    <td className="px-3 py-2 font-medium text-brand-dark">
-                      {e.user_id == null ? t("Unassigned") : e.name}
-                      {!e.is_active && <span className="ml-1 text-xs font-normal text-brand-muted">({t("inactive")})</span>}
-                    </td>
-                    {[e.assigned, e.in_progress, e.pending_verification, e.approval_pending, e.approved, e.rejected, e.completed].map((v, i) => (
-                      <td key={i} className={cn("px-3 py-2 text-right tabular-nums", v === 0 && "text-brand-muted")}>{v}</td>
-                    ))}
-                    <td className="px-3 py-2 text-right tabular-nums">{money(e.paid_amount)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* ── Charts ── */}
-      {summary && <AccountCharts s={summary} />}
-
-      {/* ── Requests table ── */}
+      {/* ── The sheet ── */}
       <div className="table-shell">
-        <div className="flex items-center justify-between border-b border-brand-border px-4 py-2.5">
-          <div className="text-sm font-semibold text-brand-dark">{t("Payment Requests")}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-border px-4 py-2.5">
+          <div className="text-sm font-semibold text-brand-dark">
+            {t("Advance Payment Sheet")}
+            <span className="ml-2 text-xs font-normal text-brand-muted">
+              {t("Shaded columns are filled in by Accounts. Enter saves, Esc cancels.")}
+            </span>
+          </div>
           {loading && <Loader2 size={14} className="animate-spin text-brand-muted" />}
         </div>
+        <datalist id="cust-bill-status-options">
+          {CUST_BILL_SUGGESTIONS.map((s) => <option key={s} value={s} />)}
+        </datalist>
         {/* Scrolls both ways inside the card: the header row stays pinned on
-            vertical scroll, Request ID and Action stay pinned on horizontal. */}
-        <div className="report-scroll hub-scroll">
-          <table className="w-full min-w-[1900px] text-sm">
-            <thead className="bg-subtle/60">
+            vertical scroll, Request ID stays pinned on horizontal. */}
+        <div className="report-scroll hub-scroll isolate">
+          <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: GRID_WIDTH }}>
+            <colgroup>
+              <col style={{ width: 150 }} />
+              {COLS.map((c) => <col key={c.field} style={{ width: c.width }} />)}
+            </colgroup>
+            <thead>
               <tr className="table-header text-left">
-                <th className="sticky left-0 !z-20 bg-subtle px-3 py-2.5">
+                <th className="sticky left-0 top-0 !z-30 border-b border-r border-brand-border bg-subtle px-3 py-2.5">
                   <button onClick={() => toggleSort("request_no")}>{t("Request ID")}{sortMark("request_no")}</button>
                 </th>
-                <th className="px-3 py-2.5"><button onClick={() => toggleSort("request_date")}>{t("Request Date")}{sortMark("request_date")}</button></th>
-                <th className="px-3 py-2.5">{t("Requested By")}</th>
-                <th className="px-3 py-2.5">{t("Company Name")}</th>
-                <th className="px-3 py-2.5"><button onClick={() => toggleSort("supplier")}>{t("Supplier Name")}{sortMark("supplier")}</button></th>
-                <th className="px-3 py-2.5">{t("Supplier GST Number")}</th>
-                <th className="px-3 py-2.5">{t("PO Number")}</th>
-                <th className="px-3 py-2.5">{t("Customer Name")}</th>
-                <th className="px-3 py-2.5">{t("Material Description")}</th>
-                <th className="px-3 py-2.5 text-right"><button onClick={() => toggleSort("amount")}>{t("Requested Amount")}{sortMark("amount")}</button></th>
-                <th className="px-3 py-2.5">{t("GST Status")}</th>
-                <th className="px-3 py-2.5">{t("Account Verification")}</th>
-                <th className="px-3 py-2.5">{t("Approval Status")}</th>
-                <th className="px-3 py-2.5">{t("Payment Status")}</th>
-                <th className="px-3 py-2.5">{t("Assigned Account Employee")}</th>
-                <th className="px-3 py-2.5"><button onClick={() => toggleSort("updated")}>{t("Last Updated")}{sortMark("updated")}</button></th>
-                <th className="sticky right-0 !z-20 bg-subtle px-3 py-2.5">{t("Action")}</th>
+                {COLS.map((c) => (
+                  <th key={c.field}
+                      className={cn("sticky top-0 z-20 border-b border-r border-brand-border px-3 py-2.5 leading-tight",
+                        c.account ? "bg-emerald-50 dark:bg-[#14302a]" : "bg-subtle",
+                        (c.kind === "amount" || c.kind === "days") && "text-right")}>
+                    {c.sort ? <button onClick={() => toggleSort(c.sort!)}>{t(c.label)}{sortMark(c.sort)}</button> : t(c.label)}
+                  </th>
+                ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border">
+            <tbody>
               {loading && rows.length === 0 ? (
-                <tr><td colSpan={17} className="px-3 py-10 text-center text-brand-muted"><Loader2 size={16} className="mx-auto animate-spin" /></td></tr>
+                <tr><td colSpan={COLS.length + 1} className="px-3 py-10 text-center text-brand-muted"><Loader2 size={16} className="mx-auto animate-spin" /></td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={17} className="px-3 py-10 text-center text-brand-muted">
+                <tr><td colSpan={COLS.length + 1} className="px-3 py-10 text-center text-brand-muted">
                   {activeCount ? t("No payment requests match these filters.") : t("No payment requests have been submitted yet.")}
                 </td></tr>
               ) : rows.map((r) => (
-                <tr key={r.id} className={cn("group hover:bg-subtle", openId === r.id && "bg-subtle")}>
-                  <td className="sticky left-0 z-10 bg-card px-3 py-2.5 group-hover:bg-subtle">
-                    <button className="font-semibold text-brand-dark hover:text-signal-red" onClick={() => setOpenId(r.id)}>{r.request_no}</button>
-                    <div className="mt-0.5"><StageBadge stage={r.stage} /></div>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">{fmtDate(r.submitted_at)}</td>
-                  <td className="px-3 py-2.5">
-                    {r.requested_by_name}
-                    {r.requested_by_kind === "employee" && <div className="text-[11px] text-brand-muted">{t("Employee portal")}</div>}
-                  </td>
-                  <td className="px-3 py-2.5">{r.company_name ?? "—"}</td>
-                  <td className="max-w-[200px] px-3 py-2.5"><div className="truncate" title={r.supplier_name ?? ""}>{r.supplier_name ?? "—"}</div></td>
-                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">{r.supplier_gst_number ?? "—"}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5">{r.supplier_po_no}{r.po_no ? <div className="text-[11px] text-brand-muted">{r.po_no}</div> : null}</td>
-                  <td className="max-w-[160px] px-3 py-2.5"><div className="truncate" title={r.customer_name ?? ""}>{r.customer_name ?? "—"}</div></td>
-                  <td className="max-w-[240px] px-3 py-2.5"><div className="line-clamp-2" title={r.material_description ?? ""}>{r.material_description ?? "—"}</div></td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums">
-                    {money(r.requested_amount)}
-                    {r.approved_amount != null && r.approved_amount !== r.requested_amount && (
-                      <div className="text-[11px] font-normal text-emerald-700">{t("Approved")} {money(r.approved_amount)}</div>
+                <tr key={r.id} className={cn("group align-top", openId === r.id && "[&>td]:bg-subtle")}>
+                  <td className="sticky left-0 z-10 border-b border-r border-brand-border bg-card px-3 py-2 group-hover:bg-subtle">
+                    <button className="flex items-center gap-1 font-semibold text-brand-dark hover:text-signal-red"
+                            onClick={() => setOpenId(r.id)} title={t("Details and change history")}>
+                      {r.request_no} <HistoryIcon size={12} className="text-brand-muted" />
+                    </button>
+                    {r.resubmission_count > 0 && <div className="mt-0.5 text-[10px] text-violet-600">{t("Resubmitted")}</div>}
+                    {r.last_edited_by && (
+                      <div className="mt-0.5 truncate text-[10px] text-brand-muted" title={r.last_edited_at ? fmtDateTime(r.last_edited_at) : ""}>
+                        {r.last_edited_by}
+                      </div>
                     )}
                   </td>
-                  <td className="px-3 py-2.5"><StatusBadge value={r.gst_status} /></td>
-                  <td className="px-3 py-2.5"><StatusBadge value={r.verification_status} /></td>
-                  <td className="px-3 py-2.5"><StatusBadge value={r.approval_status} /></td>
-                  <td className="px-3 py-2.5">
-                    <StatusBadge value={r.payment_status} />
-                    {r.paid_amount > 0 && <div className="mt-0.5 text-[11px] tabular-nums text-brand-muted">{money(r.paid_amount)}</div>}
-                  </td>
-                  <td className="px-3 py-2.5">{r.assigned_to_name ?? <span className="text-brand-muted">{t("Unassigned")}</span>}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-xs text-brand-muted">{fmtDateTime(r.updated_at)}</td>
-                  <td className="sticky right-0 z-10 bg-card px-3 py-2.5 group-hover:bg-subtle">
-                    <button
-                      className={cn("whitespace-nowrap text-xs", nextStep(r) === "View" || nextStep(r) === "Awaiting requester" ? "btn-outline h-8" : "btn-dark h-8")}
-                      onClick={() => setOpenId(r.id)}
-                    >
-                      {t(nextStep(r))}
-                    </button>
-                  </td>
+                  {COLS.map((c) => (
+                    <td key={c.field}
+                        className={cn("border-b border-r border-brand-border bg-card p-0 group-hover:bg-subtle/60",
+                          c.account && "bg-emerald-50/40 dark:bg-emerald-500/[0.04]")}>
+                      <SheetCell row={r} col={c} onSave={saveCell} onUpload={upload} enabled={enabled} />
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>
@@ -473,16 +461,255 @@ export default function AccountWorkload() {
         </div>
       </div>
 
-      {openId !== null && (
-        <AccountRequestPanel
-          key={openId}
-          id={openId}
-          accountUsers={summary?.account_users ?? []}
-          refreshKey={tokenState}
-          onClose={() => setOpenId(null)}
-          onChanged={() => void load(true)}
-        />
+      {/* ── Employee-wise workload (from the change log) ── */}
+      {summary && (
+        <div className="table-shell">
+          <div className="border-b border-brand-border px-4 py-2.5 text-sm font-semibold text-brand-dark">
+            {t("Employee-wise Account Workload")}
+            <span className="ml-2 text-xs font-normal text-brand-muted">{t("Counted from the cells each person changed, for the rows in this view.")}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-subtle/60">
+                <tr className="table-header text-left">
+                  <th className="px-3 py-2">{t("Account Employee")}</th>
+                  {["Requests Handled", "GST STATUS updates", "SUNIL STATUS updates", "PAYMENT STATUS updates", "Marked DONE", "Total edits"].map((h) => (
+                    <th key={h} className="px-3 py-2 text-right">{t(h)}</th>
+                  ))}
+                  <th className="px-3 py-2">{t("Last Activity")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-brand-border">
+                {(summary.employees ?? []).length === 0 ? (
+                  <tr><td colSpan={8} className="px-3 py-6 text-center text-brand-muted">
+                    {t("No Account Department logins yet. An admin can create them on the Users page with the “account” role.")}
+                  </td></tr>
+                ) : (summary.employees ?? []).map((e) => {
+                  const active = filters.edited_by === String(e.user_id);
+                  return (
+                    <tr key={e.user_id} className={cn("cursor-pointer hover:bg-subtle", active && "bg-subtle")}
+                        onClick={() => setFilter("edited_by", active ? undefined : String(e.user_id))}>
+                      <td className="px-3 py-2 font-medium text-brand-dark">
+                        {e.name}
+                        {!e.is_active && <span className="ml-1 text-xs font-normal text-brand-muted">({t("inactive")})</span>}
+                      </td>
+                      {[e.requests_handled, e.gst_updates, e.sunil_updates, e.payment_updates, e.payments_done, e.edits].map((v, i) => (
+                        <td key={i} className={cn("px-3 py-2 text-right tabular-nums", v === 0 && "text-brand-muted")}>{v}</td>
+                      ))}
+                      <td className="whitespace-nowrap px-3 py-2 text-xs text-brand-muted">{e.last_activity ? fmtDateTime(e.last_activity) : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
+
+      {/* ── Charts ── */}
+      {summary && <AccountCharts s={summary} />}
+
+      {openId !== null && <RowDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
     </div>
+  );
+}
+
+// ── One grid cell ─────────────────────────────────────────────────────────────
+function cellText(row: PaymentRequestRow, field: string): string {
+  const v = (row as unknown as Record<string, unknown>)[field];
+  return v === null || v === undefined ? "" : String(v);
+}
+
+function SheetCell({ row, col, onSave, onUpload, enabled }: {
+  row: PaymentRequestRow;
+  col: Col;
+  onSave: (row: PaymentRequestRow, field: string, value: unknown, expected: unknown) => Promise<void>;
+  onUpload: (row: PaymentRequestRow, file: File) => Promise<void>;
+  enabled: boolean;
+}) {
+  const { t } = useT();
+  const pad = "px-3 py-2";
+  switch (col.kind) {
+    case "date":
+      return <div className={cn(pad, "whitespace-nowrap text-xs")}>{row.submitted_at ? fmtDateTime(row.submitted_at) : "—"}</div>;
+    case "readonly":
+      return (
+        <div className={pad}>
+          <div className="truncate" title={cellText(row, col.field)}>{cellText(row, col.field) || "—"}</div>
+          {col.field === "requested_by_name" && row.requested_by_kind === "employee" && (
+            <div className="text-[10px] text-brand-muted">{t("Employee portal")}</div>
+          )}
+        </div>
+      );
+    case "choice":
+      return <ChoiceCell row={row} field={col.field as SheetChoiceField} onSave={onSave} />;
+    case "files":
+      return (
+        <div className={pad}>
+          {row.supplier_po_no && (
+            <div className="mb-1 text-[11px] text-brand-muted">{t("Supplier PO")} {row.supplier_po_no}{row.po_no && row.po_no !== row.supplier_po_no ? ` · ${row.po_no}` : ""}</div>
+          )}
+          <PoPiFiles
+            compact
+            files={row.attachments}
+            enabled={enabled}
+            canUpload
+            downloadUrl={(attId) => accountWorkloadApi.downloadUrl(row.id, attId)}
+            onUpload={(f) => onUpload(row, f)}
+          />
+        </div>
+      );
+    default:
+      return <TextCell row={row} col={col} onSave={onSave} />;
+  }
+}
+
+function ChoiceCell({ row, field, onSave }: {
+  row: PaymentRequestRow;
+  field: SheetChoiceField;
+  onSave: (row: PaymentRequestRow, field: string, value: unknown, expected: unknown) => Promise<void>;
+}) {
+  const { t } = useT();
+  const current = row[field] as string | null;
+  const [saving, setSaving] = useState(false);
+  const tone = sheetOption(field, current)?.tone;
+  return (
+    <div className="relative px-2 py-1.5">
+      <select
+        aria-label={field}
+        value={current ?? ""}
+        disabled={saving}
+        onChange={(e) => {
+          setSaving(true);
+          onSave(row, field, e.target.value || null, current).catch(() => undefined).finally(() => setSaving(false));
+        }}
+        className={cn(
+          "w-full cursor-pointer appearance-none rounded-md border border-transparent px-2 py-1 pr-6 text-xs font-semibold outline-none",
+          "hover:border-brand-border focus:border-signal-red/60",
+          tone ? TONE[tone] : "bg-transparent text-brand-muted",
+        )}
+      >
+        <option value="">—</option>
+        {SHEET_OPTIONS[field].map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+      </select>
+      <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[9px] opacity-60">
+        {saving ? <Loader2 size={11} className="animate-spin" /> : "▼"}
+      </span>
+    </div>
+  );
+}
+
+function TextCell({ row, col, onSave }: {
+  row: PaymentRequestRow;
+  col: Col;
+  onSave: (row: PaymentRequestRow, field: string, value: unknown, expected: unknown) => Promise<void>;
+}) {
+  const value = cellText(row, col.field);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const original = useRef(""); // what the user saw when they started editing
+  const cancelled = useRef(false);
+  const numeric = col.kind === "amount" || col.kind === "days";
+  const multiline = col.kind === "longtext";
+
+  const start = () => {
+    original.current = value;
+    cancelled.current = false;
+    setDraft(value);
+    setEditing(true);
+  };
+
+  const commit = () => {
+    setEditing(false);
+    if (cancelled.current) return;
+    const next = numeric ? draft.replace(/[,₹\s]/g, "") : draft;
+    if (next.trim() === original.current.trim()) return;
+    setSaving(true);
+    onSave(row, col.field, next.trim() === "" ? null : next, original.current || null)
+      .catch(() => undefined)
+      .finally(() => setSaving(false));
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      cancelled.current = true;
+      (e.target as HTMLElement).blur();
+    } else if (e.key === "Enter" && !(multiline && e.shiftKey)) {
+      e.preventDefault();
+      (e.target as HTMLElement).blur();
+    }
+  };
+
+  if (editing) {
+    const cls = cn("input h-full min-h-[38px] w-full rounded-none border-0 px-3 py-2 text-sm shadow-[inset_0_0_0_2px] shadow-signal-red/60",
+      numeric && "text-right tabular-nums");
+    return multiline ? (
+      <textarea autoFocus className={cn(cls, "min-h-[84px] resize-y")} value={draft}
+                onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+    ) : (
+      <input autoFocus className={cls} value={draft} inputMode={numeric ? "decimal" : undefined}
+             list={col.field === "cust_bill_status" ? "cust-bill-status-options" : undefined}
+             onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+    );
+  }
+
+  const shown = col.kind === "amount" ? money(row.requested_amount) : value;
+  return (
+    <button
+      type="button"
+      onClick={start}
+      onFocus={start}
+      title={value || undefined}
+      className={cn("block h-full min-h-[38px] w-full cursor-text px-3 py-2 text-left outline-none hover:shadow-[inset_0_0_0_1px] hover:shadow-brand-border",
+        numeric && "text-right tabular-nums", col.kind === "amount" && "font-medium", saving && "opacity-50")}
+    >
+      {saving ? <Loader2 size={12} className="ml-auto animate-spin" /> : shown ? (
+        <span className={cn(multiline ? "line-clamp-3 whitespace-pre-wrap" : "block truncate")}>{shown}</span>
+      ) : <span className="text-brand-muted/50">—</span>}
+    </button>
+  );
+}
+
+// ── Details + change history drawer ───────────────────────────────────────────
+function RowDetail({ id, onClose }: { id: number; onClose: () => void }) {
+  const { t } = useT();
+  const [d, setD] = useState<PaymentRequestDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => accountWorkloadApi.get(id).then(setD).catch((e) => setErr(errMsg(e))), [id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      title={d ? d.request_no : t("Loading…")}
+      subtitle={d ? `${d.supplier_name ?? ""} · ${money(d.requested_amount)}` : null}
+    >
+      {err && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{err}</div>}
+      {!d ? (
+        !err && <div className="py-10 text-center"><Loader2 size={18} className="mx-auto animate-spin text-brand-muted" /></div>
+      ) : (
+        <>
+          <Section title="Account columns"><AccountColumns d={d} /></Section>
+          <Section title="Request"><RequestInfo d={d} /></Section>
+          <Section title="PO / PI Attachment">
+            <PoPiFiles
+              files={d.attachments}
+              enabled={d.attachments_enabled}
+              canUpload
+              downloadUrl={(attId) => accountWorkloadApi.downloadUrl(d.id, attId)}
+              onUpload={async (f) => {
+                await accountWorkloadApi.upload(d.id, "PO", f);
+                await load();
+              }}
+            />
+          </Section>
+          <Section title="Change history"><History items={d.history} /></Section>
+        </>
+      )}
+    </Drawer>
   );
 }

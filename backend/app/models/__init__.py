@@ -18,7 +18,7 @@ from .mail_parse_rule import MailParseRule
 from .mail_template import MailTemplate
 from .message_attachment import MessageAttachment
 from .notification import Notification
-from .payment_request import PaymentRequest, PaymentRequestEvent, PaymentRequestPayment
+from .payment_request import PaymentRequest, PaymentRequestEvent
 from .po_acknowledgement import PoAcknowledgement
 from .po_cancel_request import PoCancelRequest
 from .procurement import ProcurementRecord
@@ -57,7 +57,6 @@ __all__ = [
     "Notification",
     "PaymentRequest",
     "PaymentRequestEvent",
-    "PaymentRequestPayment",
     "PoAcknowledgement",
     "PoCancelRequest",
     "ProcurementRecord",

@@ -2123,19 +2123,23 @@ export interface CallOwner {
   name: string;
   calls: number;
 }
-// ─── Payment requests / Account Workload ──────────────────────────────────
-export type PaymentStage =
-  | "DRAFT" | "NEW" | "IN_VERIFICATION" | "CORRECTION_REQUIRED" | "APPROVAL_PENDING"
-  | "APPROVED" | "PAYMENT_PROCESSING" | "COMPLETED" | "REJECTED";
-export type CheckKey = "supplier" | "po" | "amount" | "documents";
-export type CheckStatus = "PENDING" | "VERIFIED" | "REJECTED";
-export type PaymentDocKind = "PO" | "SUPPORTING" | "PAYMENT";
+// ─── Payment requests / Account Workload (advance payment sheet) ──────────
+export type PaymentStage = "DRAFT" | "SUBMITTED";
+export type PaymentDocKind = "PO";
+export type GstStatus = "GST_OK" | "GST_NOT_OK" | "URD";
+export type SunilStatus =
+  | "MAKE_PAYMENT" | "SVP_APPROVAL" | "GST_ISSUE" | "WRONG_DETAILS" | "FROM_REGULAR" | "ADV_FROM_CUST";
+export type SheetPaymentStatus = "DONE" | "NOT_DONE" | "DOUBLE";
+
+export interface PaymentAttachment {
+  id: number; filename: string; content_type: string | null; size_bytes: number;
+  doc_kind: PaymentDocKind | null; uploaded_by: string | null; created_at: string;
+}
 
 export interface PaymentRequestRow {
   id: number;
   request_no: string | null;
   stage: PaymentStage;
-  request_date: string | null;
   submitted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -2145,89 +2149,38 @@ export interface PaymentRequestRow {
   requested_by_kind: "staff" | "employee";
   company_code: string | null;
   company_name: string | null;
-  supplier_id: number | null;
   supplier_name: string | null;
-  supplier_gst_number: string | null;
-  supplier_po_no: string;
-  po_no: string | null;
-  customer_name: string | null;
+  supplier_id: number | null;
+  requested_amount: number;
   material_description: string | null;
   delivery_days: number | null;
-  requested_amount: number;
-  approved_amount: number | null;
-  paid_amount: number;
-  gst_status: CheckStatus;
-  verification_status: "PENDING" | "IN_REVIEW" | "VERIFIED" | "CORRECTION_REQUIRED" | "REJECTED";
-  approval_status: "PENDING" | "APPROVED" | "REJECTED";
-  payment_status: "PENDING" | "APPROVED" | "PAYMENT_INITIATED" | "PARTIALLY_PAID" | "PAID" | "FAILED";
-  assigned_to_user_id: number | null;
-  assigned_to_name: string | null;
+  customer_name: string | null;
+  customer_po_no: string | null;
+  sale_bill_no: string | null;
+  supplier_po_no: string | null;
+  po_no: string | null;
+  supplier_gst_number: string | null;
+  cust_bill_status: string | null;
+  gst_status: GstStatus | null;
+  gst_remarks: string | null;
+  sunil_status: SunilStatus | null;
+  sunil_remarks: string | null;
+  payment_status: SheetPaymentStatus | null;
+  last_edited_by: string | null;
+  last_edited_at: string | null;
   resubmission_count: number;
-}
-
-export interface PaymentCheck {
-  status: CheckStatus;
-  remarks: string | null;
-  by: string | null;
-  by_user_id: number | null;
-  at: string | null;
+  attachments: PaymentAttachment[];
 }
 
 export interface PaymentRequestDetail extends PaymentRequestRow {
   request_remarks: string | null;
-  checks: Record<CheckKey, PaymentCheck>;
-  gst_remarks: string | null;
-  gst_checked_by: string | null;
-  gst_checked_at: string | null;
-  account_remarks: string | null;
-  verified_by: string | null;
-  verified_at: string | null;
-  approval_remarks: string | null;
-  approved_by: string | null;
-  approved_at: string | null;
-  rejection_reason: string | null;
-  rejected_by: string | null;
-  rejected_at: string | null;
-  correction_remarks: string | null;
-  correction_requested_by: string | null;
-  correction_requested_at: string | null;
-  payment_date: string | null;
-  payment_reference: string | null;
-  payment_remarks: string | null;
-  payment_updated_by: string | null;
-  payment_updated_at: string | null;
-  assigned_at: string | null;
-  remaining_amount: number | null;
-  payments: {
-    id: number; amount: number; payment_date: string; reference: string; remarks: string | null;
-    recorded_by: string | null; created_at: string;
-  }[];
   history: {
     id: number; action: string; field: string | null; from_status: string | null; to_status: string | null;
     remarks: string | null; amount: number | null; actor_name: string | null; actor_kind: string | null;
     created_at: string;
   }[];
-  attachments: {
-    id: number; filename: string; content_type: string | null; size_bytes: number;
-    doc_kind: PaymentDocKind | null; uploaded_by: string | null; created_at: string;
-  }[];
   attachments_enabled: boolean;
   allowed_actions: string[];
-  verification_info?: {
-    po_found: boolean;
-    po: PaymentPoOption | null;
-    po_lines: {
-      id: number; material_name: string; uom: string | null; quantity: number | null; rate: number | null;
-      value: number | null; grn_qty: number | null; pending_qty: number | null; receipt_status: string | null;
-      po_status: string | null; po_date: string | null; shipment_date: string | null;
-    }[];
-    supplier_found: boolean;
-    supplier_active: boolean | null;
-    other_requests_on_po: {
-      id: number; request_no: string; stage: PaymentStage; requested_amount: number;
-      approved_amount: number | null; paid_amount: number;
-    }[];
-  };
 }
 
 export interface PaymentPoOption {
@@ -2243,12 +2196,15 @@ export interface PaymentPoOption {
 }
 
 export interface PaymentRequestInput {
-  supplier_po_no?: string;
+  supplier_po_no?: string | null;
   supplier_name?: string | null;
   supplier_gst_number?: string | null;
+  requested_amount?: number | null;
   material_description?: string | null;
   delivery_days?: number | null;
-  requested_amount?: number | null;
+  customer_name?: string | null;
+  customer_po_no?: string | null;
+  sale_bill_no?: string | null;
   request_remarks?: string | null;
 }
 
@@ -2259,44 +2215,39 @@ export interface PaymentRequestPage {
   size: number;
 }
 
+/** One account employee's activity on the sheet (from the audit log). */
 export interface AccountWorkloadRow {
-  user_id: number | null;
+  user_id: number;
   name: string;
   is_active: boolean;
-  assigned: number;
-  in_progress: number;
-  pending_verification: number;
-  correction_required: number;
-  approval_pending: number;
-  approved: number;
-  rejected: number;
-  payment_processing: number;
-  completed: number;
-  requested_amount: number;
-  paid_amount: number;
+  requests_handled: number;
+  edits: number;
+  gst_updates: number;
+  sunil_updates: number;
+  payment_updates: number;
+  payments_done: number;
+  last_activity: string | null;
 }
+
+export interface SheetBreakdown { value: string; label: string; count: number; amount: number }
 
 export interface AccountWorkloadSummary {
   cards: {
-    total: number; new: number; pending_verification: number; in_verification: number; gst_pending: number;
-    correction_required: number; approval_pending: number; approved: number; rejected: number;
-    payment_processing: number; completed: number;
+    total: number; awaiting: number; done: number; not_done: number; double: number;
+    gst_blank: number; sunil_blank: number;
   };
-  amounts: { requested: number; approved: number; paid: number; outstanding: number };
-  by_stage: { stage: PaymentStage; count: number }[];
-  pending_vs_approved: { pending: number; approved: number; rejected: number };
+  amounts: { total: number; awaiting: number; done: number; not_done: number; double: number };
+  payment_status: SheetBreakdown[];
+  gst_status: SheetBreakdown[];
+  sunil_status: SheetBreakdown[];
   employees: AccountWorkloadRow[];
-  daily: { day: string; requests: number; requested_amount: number; approved_amount: number }[];
-  payment_completion: {
-    by_status: { status: string; count: number }[];
-    paid_amount: number; outstanding_amount: number; fully_paid: number; partially_paid: number;
-  };
-  account_users: { id: number; name: string }[];
+  daily: { day: string; requests: number; amount: number; done_amount: number }[];
+  attachments_enabled: boolean;
   change_token: string;
 }
 
 export type AccountWorkloadFilters = Partial<Record<
-  | "q" | "request_no" | "requested_by" | "company" | "supplier" | "po" | "assigned_to" | "gst_status"
-  | "verification_status" | "approval_status" | "payment_status" | "stage" | "date_from" | "date_to",
+  | "q" | "request_no" | "requested_by" | "company" | "supplier" | "customer" | "po" | "sale_bill"
+  | "edited_by" | "gst_status" | "sunil_status" | "payment_status" | "date_from" | "date_to",
   string
 >>;

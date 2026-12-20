@@ -8,75 +8,86 @@ import { downloadXlsx } from "@/components/reports/WorkloadShared";
 import { fmtDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { PaymentDocKind, PaymentRequestDetail, PaymentStage } from "@/lib/types";
+import type { PaymentAttachment, PaymentRequestDetail } from "@/lib/types";
 
-// ── Labels + badge tones ──────────────────────────────────────────────────────
-const TONE = {
+// ── Badge tones ───────────────────────────────────────────────────────────────
+export const TONE = {
   grey: "bg-subtle text-brand-muted",
   blue: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
+  cyan: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300",
   amber: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300",
   violet: "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
   green: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   red: "bg-red-50 text-signal-red dark:bg-red-500/15 dark:text-red-300",
-  dark: "bg-ink text-white",
 } as const;
-type Tone = keyof typeof TONE;
+export type Tone = keyof typeof TONE;
 
-export const STAGE_META: Record<PaymentStage, { label: string; tone: Tone }> = {
-  DRAFT: { label: "Draft", tone: "grey" },
-  NEW: { label: "New", tone: "blue" },
-  IN_VERIFICATION: { label: "In Verification", tone: "amber" },
-  CORRECTION_REQUIRED: { label: "Correction Required", tone: "violet" },
-  APPROVAL_PENDING: { label: "Approval Pending", tone: "amber" },
-  APPROVED: { label: "Approved", tone: "green" },
-  PAYMENT_PROCESSING: { label: "Payment Processing", tone: "blue" },
-  COMPLETED: { label: "Payment Completed", tone: "dark" },
-  REJECTED: { label: "Rejected", tone: "red" },
+// ── The sheet's dropdown columns: stored code → sheet label + colour ─────────
+export type SheetChoiceField = "gst_status" | "sunil_status" | "payment_status";
+export const SHEET_OPTIONS: Record<SheetChoiceField, { value: string; label: string; tone: Tone }[]> = {
+  gst_status: [
+    { value: "GST_OK", label: "GST OK", tone: "green" },
+    { value: "GST_NOT_OK", label: "GST NOT OK", tone: "red" },
+    { value: "URD", label: "URD", tone: "amber" },
+  ],
+  sunil_status: [
+    { value: "MAKE_PAYMENT", label: "Make Payment", tone: "green" },
+    { value: "SVP_APPROVAL", label: "SVP Approval", tone: "amber" },
+    { value: "GST_ISSUE", label: "GST Issue", tone: "red" },
+    { value: "WRONG_DETAILS", label: "Wrong Details", tone: "violet" },
+    { value: "FROM_REGULAR", label: "From Regular", tone: "blue" },
+    { value: "ADV_FROM_CUST", label: "Adv From Cust", tone: "cyan" },
+  ],
+  payment_status: [
+    { value: "DONE", label: "DONE", tone: "green" },
+    { value: "NOT_DONE", label: "NOT Done", tone: "red" },
+    { value: "DOUBLE", label: "DOUBLE", tone: "violet" },
+  ],
 };
 
-const VALUE_META: Record<string, { label: string; tone: Tone }> = {
-  PENDING: { label: "Pending", tone: "grey" },
-  VERIFIED: { label: "Verified", tone: "green" },
-  REJECTED: { label: "Rejected", tone: "red" },
-  IN_REVIEW: { label: "In Review", tone: "amber" },
-  CORRECTION_REQUIRED: { label: "Correction Required", tone: "violet" },
-  APPROVED: { label: "Approved", tone: "green" },
-  PAYMENT_INITIATED: { label: "Payment Initiated", tone: "blue" },
-  PARTIALLY_PAID: { label: "Partially Paid", tone: "amber" },
-  PAID: { label: "Paid", tone: "dark" },
-  FAILED: { label: "Failed", tone: "red" },
+export function isChoiceField(field?: string | null): field is SheetChoiceField {
+  return field === "gst_status" || field === "sunil_status" || field === "payment_status";
+}
+
+export function sheetOption(field: SheetChoiceField, value?: string | null) {
+  return SHEET_OPTIONS[field].find((o) => o.value === value) ?? null;
+}
+
+/** Sheet header for each column (names kept exactly as the team's Google Sheet). */
+export const COLUMN_LABELS: Record<string, string> = {
+  submitted_at: "Timestamp",
+  company_name: "COMPANY NAME",
+  supplier_name: "SUPPLIER NAME",
+  requested_amount: "AMOUNT",
+  material_description: "MATERIAL DESCRIPTION",
+  delivery_days: "DELIVERY TIME (DAYS ONLY)",
+  requested_by_name: "HARIOM PERSON",
+  customer_name: "CUSTOMER NAME",
+  customer_po_no: "CUSTOMER PO NUMBER",
+  sale_bill_no: "SALE BILL NUMBER",
+  cust_bill_status: "CUST BILL STATUS",
+  gst_status: "GST STATUS",
+  gst_remarks: "GST Remark",
+  sunil_status: "SUNIL STATUS",
+  sunil_remarks: "SUNIL Remark",
+  payment_status: "PAYMENT STATUS",
+  attachment: "PO / PI Attachment",
 };
 
-export function valueLabel(v?: string | null): string {
-  if (!v) return "—";
-  return VALUE_META[v]?.label ?? STAGE_META[v as PaymentStage]?.label ?? v.replaceAll("_", " ").toLowerCase();
-}
-
-export function StageBadge({ stage }: { stage: PaymentStage }) {
+/** A dropdown value as a coloured badge; a blank cell as a dash. */
+export function SheetBadge({ field, value, className }: { field: SheetChoiceField; value?: string | null; className?: string }) {
   const { t } = useT();
-  const m = STAGE_META[stage] ?? { label: stage, tone: "grey" as Tone };
-  return <span className={cn("badge whitespace-nowrap", TONE[m.tone])}>{t(m.label)}</span>;
-}
-
-export function StatusBadge({ value }: { value?: string | null }) {
-  const { t } = useT();
+  const o = sheetOption(field, value);
   if (!value) return <span className="text-brand-muted">—</span>;
-  const m = VALUE_META[value] ?? { label: valueLabel(value), tone: "grey" as Tone };
-  return <span className={cn("badge whitespace-nowrap", TONE[m.tone])}>{t(m.label)}</span>;
+  return <span className={cn("badge whitespace-nowrap", TONE[o?.tone ?? "grey"], className)}>{t(o?.label ?? value)}</span>;
 }
 
-export const CHECK_LABELS: Record<string, string> = {
-  supplier: "Supplier Verification",
-  po: "PO Verification",
-  amount: "Amount Verification",
-  documents: "Document Verification",
-};
-
-export const DOC_LABELS: Record<PaymentDocKind, string> = {
-  PO: "PO Attachment",
-  SUPPORTING: "Supporting Documents",
-  PAYMENT: "Payment Attachment",
-};
+export function StageBadge({ stage }: { stage: string }) {
+  const { t } = useT();
+  return stage === "DRAFT"
+    ? <span className={cn("badge whitespace-nowrap", TONE.grey)}>{t("Draft")}</span>
+    : <span className={cn("badge whitespace-nowrap", TONE.blue)}>{t("Submitted")}</span>;
+}
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 export function money(n?: number | null): string {
@@ -129,22 +140,6 @@ export function Field({ label, children, wide }: { label: string; children: Reac
   );
 }
 
-export function Remark({ label, text, by, at, tone = "grey" }: {
-  label: string; text?: string | null; by?: string | null; at?: string | null; tone?: Tone;
-}) {
-  const { t } = useT();
-  if (!text) return null;
-  return (
-    <div className={cn("rounded-md px-3 py-2 text-sm", TONE[tone])}>
-      <div className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{t(label)}</div>
-      <div className="mt-0.5 whitespace-pre-wrap text-brand-dark">{text}</div>
-      {(by || at) && (
-        <div className="mt-1 text-[11px] opacity-80">{[by, at ? fmtDateTime(at) : null].filter(Boolean).join(" · ")}</div>
-      )}
-    </div>
-  );
-}
-
 /** Right-hand drawer used by both the requester and Account views. */
 export function Drawer({ open, onClose, title, subtitle, children }: {
   open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode;
@@ -156,7 +151,7 @@ export function Drawer({ open, onClose, title, subtitle, children }: {
       <aside
         role="dialog"
         aria-modal="true"
-        className="side-panel-right relative flex h-full w-full max-w-3xl flex-col bg-brand-surface shadow-2xl"
+        className="side-panel-right relative flex h-full w-full max-w-2xl flex-col bg-brand-surface shadow-2xl"
       >
         <header className="flex items-start justify-between gap-3 border-b border-brand-border bg-card px-5 py-3.5">
           <div className="min-w-0">
@@ -176,178 +171,162 @@ export function Drawer({ open, onClose, title, subtitle, children }: {
 // ── History timeline ──────────────────────────────────────────────────────────
 const ACTION_LABEL: Record<string, string> = {
   CREATED: "Request created",
-  EDITED: "Request edited",
+  EDITED: "Request edited by requester",
   SUBMITTED: "Submitted to Accounts",
-  RESUBMITTED: "Resubmitted after correction",
-  AUTO_ASSIGNED: "Auto-assigned",
-  ASSIGNED: "Assigned",
-  REVIEW_STARTED: "Verification started",
-  VERIFICATION_REOPENED: "Verification reopened",
-  CHECK: "Check updated",
-  GST: "GST checked",
-  VERIFIED: "Marked verified",
-  REMARK: "Remark added",
-  CORRECTION_REQUESTED: "Correction requested",
-  APPROVED: "Approved",
-  REJECTED: "Rejected",
-  REOPENED: "Reopened",
-  PAYMENT: "Payment updated",
-  PAYMENT_STATUS: "Payment status",
-  STAGE: "Stage changed",
-  DOCUMENT_ADDED: "Document added",
+  RESUBMITTED: "Corrected and resubmitted",
+  DOCUMENT_ADDED: "PO / PI attached",
 };
 
-function eventTitle(e: PaymentRequestDetail["history"][number]): string {
-  let base = ACTION_LABEL[e.action] ?? e.action;
-  if (e.field?.startsWith("check:")) base = CHECK_LABELS[e.field.slice(6)] ?? base;
-  return base;
+function HistoryValue({ field, value }: { field: string | null; value: string | null }) {
+  if (isChoiceField(field)) return <SheetBadge field={field} value={value} />;
+  if (value === null) return <span className="italic text-brand-muted">blank</span>;
+  return <span className="rounded bg-subtle px-1.5 py-0.5 text-brand-dark">{value.length > 120 ? `${value.slice(0, 120)}…` : value}</span>;
 }
 
 export function History({ items }: { items: PaymentRequestDetail["history"] }) {
   const { t } = useT();
-  // Stage moves duplicate the action that caused them; keep the timeline readable.
-  const shown = items.filter((e) => e.action !== "STAGE" && e.action !== "PAYMENT_STATUS").slice().reverse();
+  const shown = items.slice().reverse();
   if (shown.length === 0) return <div className="text-sm text-brand-muted">{t("No history yet.")}</div>;
   return (
     <ol className="relative space-y-3 border-l border-brand-border pl-4">
-      {shown.map((e) => (
-        <li key={e.id} className="relative">
-          <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-brand-muted" />
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <span className="font-medium text-brand-dark">{t(eventTitle(e))}</span>
-            {(e.from_status || e.to_status) && e.field !== "assignee" && (
-              <span className="flex items-center gap-1 text-xs">
-                {e.from_status && <StatusBadge value={e.from_status} />}
-                {e.from_status && e.to_status && <span className="text-brand-muted">→</span>}
-                {e.to_status && <StatusBadge value={e.to_status} />}
-              </span>
+      {shown.map((e) => {
+        const cell = e.action === "CELL" || e.action === "RESUBMITTED";
+        const title = e.action === "CELL"
+          ? `${t(COLUMN_LABELS[e.field ?? ""] ?? e.field ?? "")} ${t("changed")}`
+          : t(ACTION_LABEL[e.action] ?? e.action);
+        return (
+          <li key={e.id} className="relative">
+            <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-brand-muted" />
+            <div className="text-sm font-medium text-brand-dark">{title}</div>
+            {cell && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                <HistoryValue field={e.field} value={e.from_status} />
+                <span className="text-brand-muted">→</span>
+                <HistoryValue field={e.field} value={e.to_status} />
+              </div>
             )}
-            {e.field === "assignee" && (
-              <span className="text-xs text-brand-muted">→ {e.to_status}</span>
+            {!cell && e.amount != null && (
+              <div className="mt-0.5 text-xs font-semibold tabular-nums text-brand-dark">{money(e.amount)}</div>
             )}
-            {e.amount != null && <span className="text-xs font-semibold tabular-nums text-brand-dark">{money(e.amount)}</span>}
-          </div>
-          {e.remarks && <div className="mt-0.5 whitespace-pre-wrap text-sm text-brand-dark/90">{e.remarks}</div>}
-          <div className="mt-0.5 text-[11px] text-brand-muted">
-            {e.actor_name ?? "System"}
-            {e.actor_kind && e.actor_kind !== "system" ? ` (${e.actor_kind})` : ""} · {fmtDateTime(e.created_at)}
-          </div>
-        </li>
-      ))}
+            {e.remarks && <div className="mt-0.5 whitespace-pre-wrap text-sm text-brand-dark/90">{e.remarks}</div>}
+            <div className="mt-0.5 text-[11px] text-brand-muted">
+              {e.actor_name ?? "System"}
+              {e.actor_kind && e.actor_kind !== "system" ? ` (${e.actor_kind})` : ""} · {fmtDateTime(e.created_at)}
+            </div>
+          </li>
+        );
+      })}
     </ol>
   );
 }
 
-// ── Attachments ───────────────────────────────────────────────────────────────
-export function Attachments({
-  detail,
-  kinds,
+// ── PO / PI attachments ───────────────────────────────────────────────────────
+/** File list with download, plus an Attach button when allowed. `compact` is the grid cell. */
+export function PoPiFiles({
+  files,
+  enabled,
   canUpload,
-  uploadKinds,
   downloadUrl,
   onUpload,
+  compact,
 }: {
-  detail: PaymentRequestDetail;
-  kinds: PaymentDocKind[];
+  files: PaymentAttachment[];
+  enabled: boolean;
   canUpload: boolean;
-  uploadKinds: PaymentDocKind[];
   downloadUrl: (attId: number) => string;
-  onUpload: (kind: PaymentDocKind, file: File) => Promise<void>;
+  onUpload: (file: File) => Promise<void>;
+  compact?: boolean;
 }) {
   const { t } = useT();
-  const [busy, setBusy] = useState<PaymentDocKind | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [dl, setDl] = useState<number | null>(null);
 
   return (
-    <div className="space-y-3">
-      {!detail.attachments_enabled && (
+    <div className={cn(compact ? "space-y-1" : "space-y-2")}>
+      {!enabled && !compact && (
         <div className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
           {t("File storage is not configured on this server, so documents cannot be uploaded or downloaded yet.")}
         </div>
       )}
-      {err && <div className="rounded-md bg-red-50 px-3 py-2 text-xs text-signal-red">{err}</div>}
-      {kinds.map((kind) => {
-        const files = detail.attachments.filter((a) => (a.doc_kind ?? "SUPPORTING") === kind);
-        const mayUpload = canUpload && detail.attachments_enabled && uploadKinds.includes(kind);
-        return (
-          <div key={kind}>
-            <div className="mb-1 flex items-center justify-between">
-              <div className="text-xs font-semibold text-brand-muted">{t(DOC_LABELS[kind])}</div>
-              {mayUpload && (
-                <label className="btn-ghost h-7 cursor-pointer px-2 text-xs">
-                  {busy === kind ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
-                  {t("Attach")}
-                  <input
-                    type="file"
-                    className="hidden"
-                    disabled={busy !== null}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!f) return;
-                      setBusy(kind);
-                      setErr(null);
-                      onUpload(kind, f).catch((x) => setErr(errMsg(x))).finally(() => setBusy(null));
-                    }}
-                  />
-                </label>
-              )}
-            </div>
-            {files.length === 0 ? (
-              <div className="text-xs text-brand-muted">{t("None attached.")}</div>
-            ) : (
-              <ul className="space-y-1">
-                {files.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between gap-2 rounded-md border border-brand-border px-2.5 py-1.5">
-                    <span className="flex min-w-0 items-center gap-2 text-sm">
-                      <FileText size={14} className="shrink-0 text-brand-muted" />
-                      <span className="truncate">{a.filename}</span>
-                      <span className="shrink-0 text-[11px] text-brand-muted">
-                        {(a.size_bytes / 1024).toFixed(0)} KB{a.uploaded_by ? ` · ${a.uploaded_by}` : ""}
-                      </span>
-                    </span>
-                    <button
-                      className="btn-ghost h-7 px-2 text-xs"
-                      disabled={dl === a.id}
-                      onClick={() => {
-                        setDl(a.id);
-                        setErr(null);
-                        downloadXlsx(downloadUrl(a.id), a.filename)
-                          .catch((x) => setErr(errMsg(x)))
-                          .finally(() => setDl(null));
-                      }}
-                    >
-                      {dl === a.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-                      {t("Download")}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        );
-      })}
+      {err && <div className="text-xs text-signal-red">{err}</div>}
+      {files.length === 0 && !compact && <div className="text-xs text-brand-muted">{t("None attached.")}</div>}
+      {files.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          title={`${a.filename} · ${(a.size_bytes / 1024).toFixed(0)} KB${a.uploaded_by ? ` · ${a.uploaded_by}` : ""}`}
+          disabled={dl === a.id || !enabled}
+          onClick={() => {
+            setDl(a.id);
+            setErr(null);
+            downloadXlsx(downloadUrl(a.id), a.filename).catch((x) => setErr(errMsg(x))).finally(() => setDl(null));
+          }}
+          className={cn(
+            "flex w-full min-w-0 items-center gap-1.5 rounded-md text-left text-xs text-brand-dark hover:text-signal-red",
+            !compact && "border border-brand-border px-2.5 py-1.5 text-sm",
+          )}
+        >
+          {dl === a.id ? <Loader2 size={12} className="shrink-0 animate-spin" /> : compact ? <FileText size={12} className="shrink-0 text-brand-muted" /> : <Download size={14} className="shrink-0 text-brand-muted" />}
+          <span className="truncate">{a.filename}</span>
+        </button>
+      ))}
+      {canUpload && enabled && (
+        <label className={cn("btn-ghost cursor-pointer text-xs", compact ? "h-6 px-1.5" : "h-7 px-2")}>
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
+          {t("Attach")}
+          <input
+            type="file"
+            className="hidden"
+            disabled={busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              setBusy(true);
+              setErr(null);
+              onUpload(f).catch((x) => setErr(errMsg(x))).finally(() => setBusy(false));
+            }}
+          />
+        </label>
+      )}
+      {compact && files.length === 0 && !(canUpload && enabled) && <span className="text-brand-muted">—</span>}
     </div>
   );
 }
 
-/** Small read-only grid of the request's own fields (shared by both views). */
+/** The request's sheet columns, read-only (requester view + history drawer). */
 export function RequestInfo({ d }: { d: PaymentRequestDetail }) {
   return (
     <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
       <Field label="Request ID">{d.request_no}</Field>
-      <Field label="Request Date">{d.submitted_at ? fmtDateTime(d.submitted_at) : "Not submitted"}</Field>
-      <Field label="Requested By">{d.requested_by_name}{d.requested_by_kind === "employee" ? " (employee)" : ""}</Field>
-      <Field label="Company">{d.company_name ?? "—"}</Field>
-      <Field label="Supplier">{d.supplier_name ?? "—"}</Field>
-      <Field label="Supplier GST Number"><span className="font-mono">{d.supplier_gst_number ?? "—"}</span></Field>
-      <Field label="PO Number">{d.supplier_po_no}{d.po_no ? <span className="text-brand-muted"> · {d.po_no}</span> : null}</Field>
-      <Field label="Customer Name">{d.customer_name ?? "—"}</Field>
-      <Field label="Material Description" wide>{d.material_description ?? "—"}</Field>
-      <Field label="Delivery Days">{d.delivery_days ?? "—"}</Field>
-      <Field label="Requested Amount"><span className="font-semibold tabular-nums">{money(d.requested_amount)}</span></Field>
+      <Field label="Timestamp">{d.submitted_at ? fmtDateTime(d.submitted_at) : "Not submitted"}</Field>
+      <Field label="COMPANY NAME">{d.company_name ?? "—"}</Field>
+      <Field label="SUPPLIER NAME">{d.supplier_name ?? "—"}</Field>
+      <Field label="AMOUNT"><span className="font-semibold tabular-nums">{money(d.requested_amount)}</span></Field>
+      <Field label="DELIVERY TIME (DAYS ONLY)">{d.delivery_days ?? "—"}</Field>
+      <Field label="MATERIAL DESCRIPTION" wide>{d.material_description ?? "—"}</Field>
+      <Field label="HARIOM PERSON">{d.requested_by_name}{d.requested_by_kind === "employee" ? " (employee)" : ""}</Field>
+      <Field label="CUSTOMER NAME">{d.customer_name ?? "—"}</Field>
+      <Field label="CUSTOMER PO NUMBER">{d.customer_po_no ?? "—"}</Field>
+      <Field label="SALE BILL NUMBER">{d.sale_bill_no ?? "—"}</Field>
+      {d.supplier_po_no && <Field label="Supplier PO">{d.supplier_po_no}{d.po_no && d.po_no !== d.supplier_po_no ? ` · ${d.po_no}` : ""}</Field>}
+      {d.supplier_gst_number && <Field label="Supplier GST Number"><span className="font-mono">{d.supplier_gst_number}</span></Field>}
       {d.request_remarks && <Field label="Requester Remarks" wide>{d.request_remarks}</Field>}
+    </div>
+  );
+}
+
+/** The account columns, read-only (what Accounts has set so far). */
+export function AccountColumns({ d }: { d: PaymentRequestDetail }) {
+  return (
+    <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+      <Field label="GST STATUS"><SheetBadge field="gst_status" value={d.gst_status} /></Field>
+      <Field label="GST Remark">{d.gst_remarks ?? "—"}</Field>
+      <Field label="SUNIL STATUS"><SheetBadge field="sunil_status" value={d.sunil_status} /></Field>
+      <Field label="SUNIL Remark">{d.sunil_remarks ?? "—"}</Field>
+      <Field label="PAYMENT STATUS"><SheetBadge field="payment_status" value={d.payment_status} /></Field>
+      <Field label="CUST BILL STATUS">{d.cust_bill_status ?? "—"}</Field>
     </div>
   );
 }

@@ -3,31 +3,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeader from "@/components/layout/PageHeader";
-import { FileText, Loader2, Pencil, Plus, RefreshCw, Search, Send, Trash2 } from "@/components/icons";
+import { FileText, Loader2, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from "@/components/icons";
 import { paymentRequestApi, type PaymentRequesterBase } from "@/lib/api";
-import { fmtDate, fmtDateTime } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import type { PaymentPoOption, PaymentRequestDetail, PaymentRequestRow, PaymentStage } from "@/lib/types";
+import type { PaymentPoOption, PaymentRequestDetail, PaymentRequestRow } from "@/lib/types";
 import {
-  Attachments,
+  AccountColumns,
   Drawer,
-  Field,
   History,
+  PoPiFiles,
   RequestInfo,
-  Remark,
   Section,
-  STAGE_META,
+  SheetBadge,
   StageBadge,
-  StatusBadge,
   errMsg,
   money,
 } from "./shared";
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const REFRESH_MS = 30_000;
+const VIEWS: { value: string; label: string }[] = [
+  { value: "", label: "All" },
+  { value: "DRAFT", label: "Drafts" },
+  { value: "OPEN", label: "Awaiting payment" },
+  { value: "WRONG_DETAILS", label: "Wrong Details" },
+  { value: "DONE", label: "Payment DONE" },
+];
 
-/** "My Payment Requests": create, submit, track, correct and resubmit. Used by
- *  staff (/payment-requests) and the employee portal (/eportal/payment-requests). */
+/** "My Payment Requests": create, submit and track them on the Account sheet;
+ *  correct and resubmit when Accounts marks one Wrong Details. Used by staff
+ *  (/payment-requests) and the employee portal (/eportal/payment-requests). */
 export default function RequesterPayments({ base }: { base: PaymentRequesterBase }) {
   const { t } = useT();
   const api = useMemo(() => paymentRequestApi(base), [base]);
@@ -35,7 +41,7 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [stage, setStage] = useState("");
+  const [view, setView] = useState("");
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [form, setForm] = useState<{ mode: "new" } | { mode: "edit"; detail: PaymentRequestDetail } | null>(null);
@@ -43,7 +49,7 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     try {
-      const res = await api.list({ stage: stage || undefined, q: q || undefined, size: 200 });
+      const res = await api.list({ view: view || undefined, q: q || undefined, size: 200 });
       setRows(res.items);
       setTotal(res.total);
       setError(null);
@@ -52,14 +58,14 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
     } finally {
       setLoading(false);
     }
-  }, [api, stage, q]);
+  }, [api, view, q]);
 
   useEffect(() => {
     const id = setTimeout(() => void load(), q ? 300 : 0);
     return () => clearTimeout(id);
   }, [load, q]);
 
-  // Pick up Account Department decisions without a manual refresh.
+  // Pick up Account Department changes without a manual refresh.
   useEffect(() => {
     const tick = () => document.visibilityState === "visible" && void load(true);
     const id = setInterval(tick, REFRESH_MS);
@@ -76,17 +82,11 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
     if (id) setOpenId(id);
   }, []);
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {};
-    rows.forEach((r) => (c[r.stage] = (c[r.stage] ?? 0) + 1));
-    return c;
-  }, [rows]);
-
   return (
     <div className="page-stack">
       <PageHeader
         title={t("Payment Requests")}
-        description={t("Raise payment requests against your POs and track them through Accounts.")}
+        description={t("Raise advance payment requests and follow them on the Account sheet.")}
         icon={FileText}
         tone="emerald"
         actions={
@@ -103,66 +103,70 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
       />
 
       <div className="flex flex-wrap gap-2">
-        {(["", "DRAFT", "NEW", "IN_VERIFICATION", "CORRECTION_REQUIRED", "APPROVAL_PENDING", "APPROVED",
-          "PAYMENT_PROCESSING", "COMPLETED", "REJECTED"] as const).map((s) => (
-          <button
-            key={s || "all"}
-            onClick={() => setStage(s)}
-            className={`chip ${stage === s ? "!border-signal-red !text-signal-red" : ""}`}
-          >
-            {s ? t(STAGE_META[s as PaymentStage].label) : t("All")}
-            {s && counts[s] ? <span className="font-semibold tabular-nums">{counts[s]}</span> : null}
+        {VIEWS.map((v) => (
+          <button key={v.value || "all"} onClick={() => setView(v.value)}
+                  className={`chip ${view === v.value ? "!border-signal-red !text-signal-red" : ""}`}>
+            {t(v.label)}
           </button>
         ))}
       </div>
 
       <div className="relative max-w-sm">
         <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
-        <input className="input pl-8" placeholder={t("Search request, PO or supplier")} value={q}
+        <input className="input pl-8" placeholder={t("Search supplier, customer, PO or sale bill")} value={q}
                onChange={(e) => setQ(e.target.value)} />
       </div>
 
       {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{error}</div>}
 
       <div className="table-shell">
-        <table className="w-full text-sm">
-          <thead className="border-b border-brand-border bg-subtle/60">
-            <tr className="table-header text-left">
-              <th className="px-3 py-2.5">{t("Request ID")}</th>
-              <th className="px-3 py-2.5">{t("Request Date")}</th>
-              <th className="px-3 py-2.5">{t("PO Number")}</th>
-              <th className="px-3 py-2.5">{t("Supplier")}</th>
-              <th className="px-3 py-2.5 text-right">{t("Requested")}</th>
-              <th className="px-3 py-2.5 text-right">{t("Approved")}</th>
-              <th className="px-3 py-2.5 text-right">{t("Paid")}</th>
-              <th className="px-3 py-2.5">{t("Status")}</th>
-              <th className="px-3 py-2.5">{t("Last Updated")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-brand-border">
-            {loading && rows.length === 0 ? (
-              <tr><td colSpan={9} className="px-3 py-10 text-center text-brand-muted">
-                <Loader2 size={16} className="mx-auto animate-spin" />
-              </td></tr>
-            ) : rows.length === 0 ? (
-              <tr><td colSpan={9} className="px-3 py-10 text-center text-brand-muted">
-                {t("No payment requests yet. Use “New Request” to raise one.")}
-              </td></tr>
-            ) : rows.map((r) => (
-              <tr key={r.id} className="cursor-pointer hover:bg-subtle" onClick={() => setOpenId(r.id)}>
-                <td className="px-3 py-2.5 font-medium text-brand-dark">{r.request_no}</td>
-                <td className="px-3 py-2.5 whitespace-nowrap">{r.submitted_at ? fmtDate(r.submitted_at) : <span className="text-brand-muted">{t("Draft")}</span>}</td>
-                <td className="px-3 py-2.5">{r.supplier_po_no}</td>
-                <td className="px-3 py-2.5 max-w-[220px] truncate">{r.supplier_name}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{money(r.requested_amount)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{money(r.approved_amount)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{r.paid_amount ? money(r.paid_amount) : "—"}</td>
-                <td className="px-3 py-2.5"><StageBadge stage={r.stage} /></td>
-                <td className="px-3 py-2.5 whitespace-nowrap text-brand-muted">{fmtDateTime(r.updated_at)}</td>
+        <div className="report-scroll hub-scroll">
+          <table className="w-full min-w-[1200px] text-sm">
+            <thead className="bg-subtle/60">
+              <tr className="table-header text-left">
+                <th className="px-3 py-2.5">{t("Request ID")}</th>
+                <th className="px-3 py-2.5">{t("Timestamp")}</th>
+                <th className="px-3 py-2.5">{t("SUPPLIER NAME")}</th>
+                <th className="px-3 py-2.5 text-right">{t("AMOUNT")}</th>
+                <th className="px-3 py-2.5">{t("CUSTOMER NAME")}</th>
+                <th className="px-3 py-2.5">{t("CUSTOMER PO NUMBER")}</th>
+                <th className="px-3 py-2.5">{t("SALE BILL NUMBER")}</th>
+                <th className="px-3 py-2.5">{t("GST STATUS")}</th>
+                <th className="px-3 py-2.5">{t("SUNIL STATUS")}</th>
+                <th className="px-3 py-2.5">{t("PAYMENT STATUS")}</th>
+                <th className="px-3 py-2.5">{t("Last Updated")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-brand-border">
+              {loading && rows.length === 0 ? (
+                <tr><td colSpan={11} className="px-3 py-10 text-center text-brand-muted">
+                  <Loader2 size={16} className="mx-auto animate-spin" />
+                </td></tr>
+              ) : rows.length === 0 ? (
+                <tr><td colSpan={11} className="px-3 py-10 text-center text-brand-muted">
+                  {t("No payment requests yet. Use “New Request” to raise one.")}
+                </td></tr>
+              ) : rows.map((r) => (
+                <tr key={r.id} className="cursor-pointer hover:bg-subtle" onClick={() => setOpenId(r.id)}>
+                  <td className="whitespace-nowrap px-3 py-2.5 font-medium text-brand-dark">
+                    {r.request_no}
+                    {r.stage === "DRAFT" && <div className="mt-0.5"><StageBadge stage={r.stage} /></div>}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">{r.submitted_at ? fmtDateTime(r.submitted_at) : "—"}</td>
+                  <td className="max-w-[220px] truncate px-3 py-2.5">{r.supplier_name}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">{money(r.requested_amount)}</td>
+                  <td className="max-w-[180px] truncate px-3 py-2.5">{r.customer_name ?? "—"}</td>
+                  <td className="px-3 py-2.5">{r.customer_po_no ?? "—"}</td>
+                  <td className="px-3 py-2.5">{r.sale_bill_no ?? "—"}</td>
+                  <td className="px-3 py-2.5"><SheetBadge field="gst_status" value={r.gst_status} /></td>
+                  <td className="px-3 py-2.5"><SheetBadge field="sunil_status" value={r.sunil_status} /></td>
+                  <td className="px-3 py-2.5"><SheetBadge field="payment_status" value={r.payment_status} /></td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-brand-muted">{fmtDateTime(r.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       {total > rows.length && <div className="text-xs text-brand-muted">{t("Showing the latest {n} of {total}.", { n: rows.length, total })}</div>}
 
@@ -229,30 +233,38 @@ function RequesterDetail({ id, api, onClose, onEdit, onChanged }: {
   };
 
   const can = (a: string) => !!d?.allowed_actions.includes(a);
+  const wrong = d?.stage === "SUBMITTED" && d.sunil_status === "WRONG_DETAILS";
 
   return (
     <Drawer
       open
       onClose={onClose}
       title={d ? <span className="flex items-center gap-2">{d.request_no} <StageBadge stage={d.stage} /></span> : t("Loading…")}
-      subtitle={d ? `${d.supplier_name ?? ""} · PO ${d.supplier_po_no}` : null}
+      subtitle={d ? `${d.supplier_name ?? ""} · ${money(d.requested_amount)}` : null}
     >
       {err && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{err}</div>}
       {!d ? (
-        <div className="py-10 text-center"><Loader2 size={18} className="mx-auto animate-spin text-brand-muted" /></div>
+        !err && <div className="py-10 text-center"><Loader2 size={18} className="mx-auto animate-spin text-brand-muted" /></div>
       ) : (
         <>
+          {wrong && (
+            <div className="rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
+              <div className="font-semibold">{t("Accounts marked this request Wrong Details.")}</div>
+              {d.sunil_remarks && <div className="mt-0.5 whitespace-pre-wrap">{d.sunil_remarks}</div>}
+              <div className="mt-1 text-xs opacity-80">{t("Correct it and resubmit.")}</div>
+            </div>
+          )}
           {(can("edit") || can("submit") || can("delete")) && (
             <div className="flex flex-wrap gap-2">
               {can("edit") && (
                 <button className="btn-outline h-9" disabled={busy} onClick={() => onEdit(d)}>
-                  <Pencil size={14} /> {d.stage === "CORRECTION_REQUIRED" ? t("Correct request") : t("Edit")}
+                  <Pencil size={14} /> {wrong ? t("Correct request") : t("Edit")}
                 </button>
               )}
               {can("submit") && (
                 <button className="btn-primary h-9" disabled={busy} onClick={() => run(() => api.submit(d.id, d.version))}>
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                  {d.stage === "CORRECTION_REQUIRED" ? t("Resubmit to Accounts") : t("Submit to Accounts")}
+                  {wrong ? t("Resubmit to Accounts") : t("Submit to Accounts")}
                 </button>
               )}
               {can("delete") && (
@@ -273,48 +285,20 @@ function RequesterDetail({ id, api, onClose, onEdit, onChanged }: {
             </div>
           )}
 
-          <div className="space-y-2">
-            <Remark label="Correction required" text={d.stage === "CORRECTION_REQUIRED" ? d.correction_remarks : null}
-                    by={d.correction_requested_by} at={d.correction_requested_at} tone="violet" />
-            <Remark label="Rejection reason" text={d.rejection_reason} by={d.rejected_by} at={d.rejected_at} tone="red" />
-            <Remark label="Approval remarks" text={d.approval_remarks} by={d.approved_by} at={d.approved_at} tone="green" />
-          </div>
-
-          <Section title="Status">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Field label="GST Status"><StatusBadge value={d.gst_status} /></Field>
-              <Field label="Account Verification"><StatusBadge value={d.verification_status} /></Field>
-              <Field label="Approval Status"><StatusBadge value={d.approval_status} /></Field>
-              <Field label="Payment Status"><StatusBadge value={d.payment_status} /></Field>
-              <Field label="Approved Amount">{money(d.approved_amount)}</Field>
-              <Field label="Paid Amount">{money(d.paid_amount)}</Field>
-              <Field label="Payment Date">{d.payment_date ? fmtDate(d.payment_date) : "—"}</Field>
-              <Field label="Handled By">{d.assigned_to_name ?? t("Awaiting assignment")}</Field>
-            </div>
-          </Section>
-
-          <Section title="Request Information"><RequestInfo d={d} /></Section>
-
-          {d.payments.length > 0 && (
-            <Section title="Payments">
-              <PaymentsTable d={d} />
-            </Section>
-          )}
-
-          <Section title="Attachments">
-            <Attachments
-              detail={d}
-              kinds={["PO", "SUPPORTING", "PAYMENT"]}
+          {d.stage === "SUBMITTED" && <Section title="Account Department"><AccountColumns d={d} /></Section>}
+          <Section title="Request"><RequestInfo d={d} /></Section>
+          <Section title="PO / PI Attachment">
+            <PoPiFiles
+              files={d.attachments}
+              enabled={d.attachments_enabled}
               canUpload={can("upload")}
-              uploadKinds={["PO", "SUPPORTING"]}
               downloadUrl={(attId) => api.downloadUrl(d.id, attId)}
-              onUpload={async (kind, file) => {
-                await api.upload(d.id, kind, file);
+              onUpload={async (file) => {
+                await api.upload(d.id, "PO", file);
                 await load();
               }}
             />
           </Section>
-
           <Section title="History"><History items={d.history} /></Section>
         </>
       )}
@@ -322,37 +306,7 @@ function RequesterDetail({ id, api, onClose, onEdit, onChanged }: {
   );
 }
 
-export function PaymentsTable({ d }: { d: PaymentRequestDetail }) {
-  const { t } = useT();
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="table-header text-left">
-            <th className="py-1.5 pr-3">{t("Date")}</th>
-            <th className="py-1.5 pr-3 text-right">{t("Amount")}</th>
-            <th className="py-1.5 pr-3">{t("Reference / Transaction ID")}</th>
-            <th className="py-1.5 pr-3">{t("Remarks")}</th>
-            <th className="py-1.5">{t("Recorded By")}</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-brand-border">
-          {d.payments.map((p) => (
-            <tr key={p.id}>
-              <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDate(p.payment_date)}</td>
-              <td className="py-1.5 pr-3 text-right font-medium tabular-nums">{money(p.amount)}</td>
-              <td className="py-1.5 pr-3 font-mono text-xs">{p.reference}</td>
-              <td className="py-1.5 pr-3">{p.remarks ?? "—"}</td>
-              <td className="py-1.5 text-brand-muted">{p.recorded_by}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// ── Create / edit form ────────────────────────────────────────────────────────
+// ── Create / edit form (the Google Form's questions) ──────────────────────────
 function RequestForm({ api, initial, onClose, onSaved }: {
   api: ReturnType<typeof paymentRequestApi>;
   initial: PaymentRequestDetail | null;
@@ -361,7 +315,7 @@ function RequestForm({ api, initial, onClose, onSaved }: {
 }) {
   const { t } = useT();
   const [po, setPo] = useState<PaymentPoOption | null>(
-    initial
+    initial?.supplier_po_no
       ? {
           supplier_po_no: initial.supplier_po_no, po_no: initial.po_no, supplier_name: initial.supplier_name,
           customer_name: initial.customer_name, materials: [], line_count: 0, po_value: null, lead_time_days: null,
@@ -369,20 +323,25 @@ function RequestForm({ api, initial, onClose, onSaved }: {
         }
       : null,
   );
+  const [picking, setPicking] = useState(false);
   const [poQuery, setPoQuery] = useState("");
   const [options, setOptions] = useState<PaymentPoOption[]>([]);
   const [searching, setSearching] = useState(false);
-  const [gst, setGst] = useState(initial?.supplier_gst_number ?? "");
+  const [supplier, setSupplier] = useState(initial?.supplier_name ?? "");
+  const [amount, setAmount] = useState(initial ? String(initial.requested_amount) : "");
   const [material, setMaterial] = useState(initial?.material_description ?? "");
   const [days, setDays] = useState(initial?.delivery_days != null ? String(initial.delivery_days) : "");
-  const [amount, setAmount] = useState(initial ? String(initial.requested_amount) : "");
+  const [customer, setCustomer] = useState(initial?.customer_name ?? "");
+  const [customerPo, setCustomerPo] = useState(initial?.customer_po_no ?? "");
+  const [saleBill, setSaleBill] = useState(initial?.sale_bill_no ?? "");
+  const [gst, setGst] = useState(initial?.supplier_gst_number ?? "");
   const [remarks, setRemarks] = useState(initial?.request_remarks ?? "");
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const poChanged = useRef(false);
 
   useEffect(() => {
-    if (po) return; // only search while picking
+    if (!picking) return;
     let cancelled = false;
     setSearching(true);
     const id = setTimeout(() => {
@@ -395,32 +354,39 @@ function RequestForm({ api, initial, onClose, onSaved }: {
       cancelled = true;
       clearTimeout(id);
     };
-  }, [api, poQuery, po]);
+  }, [api, poQuery, picking]);
 
   const pick = (o: PaymentPoOption) => {
     poChanged.current = true;
     setPo(o);
+    setPicking(false);
+    setSupplier(o.supplier_name ?? "");
+    if (!customer.trim() && o.customer_name) setCustomer(o.customer_name);
     if (!material.trim()) setMaterial(o.materials.join("; "));
     if (!days && o.lead_time_days != null) setDays(String(o.lead_time_days));
   };
 
   const gstNorm = gst.replace(/\s/g, "").toUpperCase();
   const gstBad = gstNorm !== "" && !GSTIN_RE.test(gstNorm);
-  const amt = Number(amount);
+  const amt = Number(amount.replace(/[,₹\s]/g, ""));
   const amountBad = amount !== "" && (!Number.isFinite(amt) || amt <= 0);
 
   const save = async (submit: boolean) => {
     setErr(null);
-    if (!po) return setErr(t("Select a PO."));
-    if (amount === "" || amountBad) return setErr(t("Enter a requested amount greater than zero."));
+    if (!supplier.trim()) return setErr(t("Enter the supplier name, or pick a PO."));
+    if (amount === "" || amountBad) return setErr(t("Enter an amount greater than zero."));
     if (gstBad) return setErr(t("Supplier GST number must be a valid 15-character GSTIN."));
-    if (submit && (!gstNorm || !material.trim())) return setErr(t("GST number and material description are required to submit."));
+    if (submit && !material.trim()) return setErr(t("Material description is required to submit."));
     const body = {
-      ...(initial && !poChanged.current ? {} : { supplier_po_no: po.supplier_po_no, supplier_name: po.supplier_name }),
-      supplier_gst_number: gstNorm || null,
+      ...(initial && !poChanged.current ? {} : { supplier_po_no: po?.supplier_po_no ?? null }),
+      supplier_name: supplier.trim(),
+      requested_amount: amt,
       material_description: material.trim() || null,
       delivery_days: days === "" ? null : Number(days),
-      requested_amount: amt,
+      customer_name: customer.trim() || null,
+      customer_po_no: customerPo.trim() || null,
+      sale_bill_no: saleBill.trim() || null,
+      supplier_gst_number: gstNorm || null,
       request_remarks: remarks.trim() || null,
     };
     setBusy(submit ? "submit" : "draft");
@@ -440,7 +406,10 @@ function RequestForm({ api, initial, onClose, onSaved }: {
     }
   };
 
-  const correcting = initial?.stage === "CORRECTION_REQUIRED";
+  const correcting = initial?.stage === "SUBMITTED";
+  const label = (text: string, required = false) => (
+    <label className="text-xs font-medium text-brand-muted">{t(text)}{required ? " *" : ""}</label>
+  );
 
   return (
     <div className="modal-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
@@ -449,17 +418,17 @@ function RequestForm({ api, initial, onClose, onSaved }: {
           <div className="text-base font-semibold text-brand-dark">
             {initial ? (correcting ? t("Correct {no}", { no: initial.request_no }) : t("Edit {no}", { no: initial.request_no })) : t("New Payment Request")}
           </div>
-          {correcting && initial?.correction_remarks && (
+          {correcting && initial?.sunil_remarks && (
             <div className="mt-2 rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
-              <span className="font-semibold">{t("Accounts asked:")}</span> {initial.correction_remarks}
+              <span className="font-semibold">{t("Accounts said:")}</span> {initial.sunil_remarks}
             </div>
           )}
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <div>
-            <label className="text-xs font-medium text-brand-muted">{t("Purchase Order")} *</label>
-            {po ? (
+            {label("Supplier PO (optional — fills the form from the PO)")}
+            {po && !picking ? (
               <div className="mt-1 flex items-start justify-between gap-2 rounded-md border border-brand-border bg-subtle/50 px-3 py-2">
                 <div className="min-w-0 text-sm">
                   <div className="font-medium text-brand-dark">PO {po.supplier_po_no}{po.po_no ? ` · ${po.po_no}` : ""}</div>
@@ -468,11 +437,13 @@ function RequestForm({ api, initial, onClose, onSaved }: {
                     {po.po_value != null ? ` · ${t("PO value")} ${money(po.po_value)}` : ""}
                   </div>
                 </div>
-                <button className="btn-ghost h-7 px-2 text-xs" onClick={() => { poChanged.current = true; setPo(null); }}>
-                  {t("Change")}
-                </button>
+                <div className="flex gap-1">
+                  <button className="btn-ghost h-7 px-2 text-xs" onClick={() => setPicking(true)}>{t("Change")}</button>
+                  <button className="btn-ghost h-7 px-2 text-xs" title={t("Remove the PO link")}
+                          onClick={() => { poChanged.current = true; setPo(null); }}><X size={12} /></button>
+                </div>
               </div>
-            ) : (
+            ) : picking ? (
               <div className="mt-1 space-y-1.5">
                 <div className="relative">
                   <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
@@ -497,57 +468,75 @@ function RequestForm({ api, initial, onClose, onSaved }: {
                     </button>
                   ))}
                 </div>
+                <button className="btn-ghost h-7 px-2 text-xs" onClick={() => setPicking(false)}>{t("Cancel")}</button>
+              </div>
+            ) : (
+              <div className="mt-1">
+                <button className="btn-outline h-8 text-xs" onClick={() => setPicking(true)}>
+                  <Search size={12} /> {t("Pick one of your POs")}
+                </button>
               </div>
             )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="text-xs font-medium text-brand-muted">{t("Supplier GST Number")} *</label>
-              <input className={`input mt-1 font-mono uppercase ${gstBad ? "!border-signal-red" : ""}`} maxLength={20}
-                     placeholder="27ABCDE1234F1Z5" value={gst} onChange={(e) => setGst(e.target.value)} />
-              {gstBad && <div className="mt-1 text-[11px] text-signal-red">{t("Not a valid 15-character GSTIN.")}</div>}
+            <div className="sm:col-span-2">
+              {label("SUPPLIER NAME", true)}
+              <input className="input mt-1" value={supplier} disabled={!!po}
+                     title={po ? t("Comes from the linked PO") : undefined}
+                     onChange={(e) => setSupplier(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-brand-muted">{t("Requested Amount (₹)")} *</label>
+              {label("AMOUNT (₹)", true)}
               <input className={`input mt-1 tabular-nums ${amountBad ? "!border-signal-red" : ""}`} inputMode="decimal"
                      placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
               {po?.po_value != null && amt > po.po_value && (
                 <div className="mt-1 text-[11px] text-amber-700">{t("More than the PO value ({v}).", { v: money(po.po_value) })}</div>
               )}
             </div>
-            <div className="sm:col-span-2">
-              <label className="text-xs font-medium text-brand-muted">{t("Material Description")} *</label>
-              <textarea className="input mt-1 min-h-[64px]" value={material} onChange={(e) => setMaterial(e.target.value)} />
-            </div>
             <div>
-              <label className="text-xs font-medium text-brand-muted">{t("Delivery Days")}</label>
+              {label("DELIVERY TIME (DAYS ONLY)")}
               <input className="input mt-1" inputMode="numeric" value={days}
                      onChange={(e) => setDays(e.target.value.replace(/[^0-9]/g, ""))} />
             </div>
             <div className="sm:col-span-2">
-              <label className="text-xs font-medium text-brand-muted">{t("Remarks for Accounts")}</label>
+              {label("MATERIAL DESCRIPTION", true)}
+              <textarea className="input mt-1 min-h-[64px]" value={material} onChange={(e) => setMaterial(e.target.value)} />
+            </div>
+            <div>
+              {label("CUSTOMER NAME")}
+              <input className="input mt-1" value={customer} onChange={(e) => setCustomer(e.target.value)} />
+            </div>
+            <div>
+              {label("CUSTOMER PO NUMBER")}
+              <input className="input mt-1" value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} />
+            </div>
+            <div>
+              {label("SALE BILL NUMBER")}
+              <input className="input mt-1" value={saleBill} onChange={(e) => setSaleBill(e.target.value)} />
+            </div>
+            <div>
+              {label("Supplier GST Number")}
+              <input className={`input mt-1 font-mono uppercase ${gstBad ? "!border-signal-red" : ""}`} maxLength={20}
+                     placeholder="27ABCDE1234F1Z5" value={gst} onChange={(e) => setGst(e.target.value)} />
+              {gstBad && <div className="mt-1 text-[11px] text-signal-red">{t("Not a valid 15-character GSTIN.")}</div>}
+            </div>
+            <div className="sm:col-span-2">
+              {label("Remarks for Accounts")}
               <textarea className="input mt-1 min-h-[56px]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
             </div>
           </div>
           <p className="text-xs text-brand-muted">
-            {t("Attach the PO and supporting documents from the request after saving it.")}
+            {t("COMPANY NAME and HARIOM PERSON are filled in for you. Attach the PO / PI from the request after saving it.")}
           </p>
           {err && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{err}</div>}
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-brand-border px-5 py-3">
           <button className="btn-ghost h-9" onClick={onClose} disabled={busy !== null}>{t("Cancel")}</button>
-          {!correcting && (
-            <button className="btn-outline h-9" onClick={() => void save(false)} disabled={busy !== null}>
-              {busy === "draft" && <Loader2 size={14} className="animate-spin" />} {t("Save draft")}
-            </button>
-          )}
-          {correcting && (
-            <button className="btn-outline h-9" onClick={() => void save(false)} disabled={busy !== null}>
-              {busy === "draft" && <Loader2 size={14} className="animate-spin" />} {t("Save changes")}
-            </button>
-          )}
+          <button className="btn-outline h-9" onClick={() => void save(false)} disabled={busy !== null}>
+            {busy === "draft" && <Loader2 size={14} className="animate-spin" />} {correcting ? t("Save changes") : t("Save draft")}
+          </button>
           <button className="btn-primary h-9" onClick={() => void save(true)} disabled={busy !== null}>
             {busy === "submit" ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
             {correcting ? t("Save & resubmit") : t("Submit to Accounts")}

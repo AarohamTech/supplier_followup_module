@@ -1,9 +1,11 @@
-"""Payment requests + Account Workload Report, end to end through the API.
+"""Payment requests + the Account Workload Report (advance payment sheet), end
+to end through the API.
 
-Covers the full workflow (submit → verify → GST → approve → partial/full payment),
-rejection / reopen, correction / resubmission, duplicate submissions, concurrent
-approvals (optimistic version), failed payments, the employee-portal requester
-scope, the Excel export, and who may (not) reach each surface.
+Covers submit → the row on the sheet → account users editing cells (GST /
+SUNIL / PAYMENT STATUS, remarks, CUST BILL STATUS) → the requester seeing it,
+Wrong Details → correct → resubmit, duplicate submissions, two people editing
+the same cell, the employee-portal requester scope, the summary / employee
+activity / Excel export, and who may (not) reach each surface.
 """
 import io
 import os
@@ -91,17 +93,13 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
 
-    def _acc(self, rid, path, body, h=None, expect=200):
-        r = self.client.post(f"/api/account-workload/requests/{rid}/{path}", json=body, headers=h or self.acc1_h)
+    def _cell(self, rid, field, value, expected=None, h=None, expect=200, send_expected=True):
+        body = {"field": field, "value": value}
+        if send_expected:
+            body["expected"] = expected
+        r = self.client.patch(f"/api/account-workload/requests/{rid}", json=body, headers=h or self.acc1_h)
         self.assertEqual(r.status_code, expect, r.text)
         return r.json()
-
-    def _verify_all(self, rid):
-        d = None
-        for key in ("supplier", "po", "amount", "documents"):
-            d = self._acc(rid, f"checks/{key}", {"status": "VERIFIED"})
-        d = self._acc(rid, "gst", {"status": "VERIFIED"})
-        return self._acc(rid, "verify", {"version": d["version"]})
 
     # ── access control ──
     def test_who_can_reach_the_account_workload(self):
@@ -109,6 +107,7 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/account-workload/summary", headers=self.admin_h).status_code, 200)
         for h in (self.manager_h, self.user_h, self.viewer_h, self.emp_h):
             self.assertEqual(self.client.get("/api/account-workload/summary", headers=h).status_code, 403)
+            self.assertEqual(self.client.get("/api/account-workload/requests", headers=h).status_code, 403)
             self.assertEqual(self.client.get("/api/account-workload/export", headers=h).status_code, 403)
         self.assertEqual(self.client.get("/api/account-workload/summary").status_code, 401)
 
@@ -132,207 +131,195 @@ class PaymentRequestTests(unittest.TestCase):
 
     def test_viewer_cannot_raise_a_request(self):
         r = self.client.post("/api/payment-requests", headers=self.viewer_h,
-                             json={"supplier_po_no": "101", "requested_amount": 5})
+                             json={"supplier_name": "X", "material_description": "Y", "requested_amount": 5})
         self.assertEqual(r.status_code, 403)
 
-    def test_account_processor_cannot_act_without_role(self):
+    def test_only_account_users_and_admin_edit_cells(self):
         pr = self._create()
-        for h in (self.manager_h, self.user_h):
-            self._acc(pr["id"], "approve", {}, h=h, expect=403)
+        for h in (self.manager_h, self.user_h, self.viewer_h, self.emp_h):
+            self._cell(pr["id"], "payment_status", "DONE", h=h, expect=403)
+        self._cell(pr["id"], "payment_status", "DONE", h=self.admin_h)
 
-    # ── full workflow ──
-    def test_full_workflow_to_completed_payment(self):
-        pr = self._create()
-        self.assertEqual(pr["stage"], "NEW")
+    # ── the sheet, end to end ──
+    def test_sheet_flow_requester_to_payment_done(self):
+        pr = self._create(customer_po_no="CPO-77", sale_bill_no="SB-12", delivery_days=5)
+        self.assertEqual(pr["stage"], "SUBMITTED")
         self.assertTrue(pr["request_no"].startswith("PR-"))
         # Stored UTC, sent marked as UTC so browsers show local time.
         self.assertTrue(pr["submitted_at"].endswith(("Z", "+00:00")), pr["submitted_at"])
+        # Prefilled from the PO where the requester left it empty.
         self.assertEqual(pr["customer_name"], "ACME LTD")
         self.assertIn("MS PLATE 10MM", pr["material_description"])
-        self.assertEqual(pr["delivery_days"], 7)
-        self.assertEqual(pr["company_name"] is not None, True)
-        # Auto-assigned to an Account Department login.
-        self.assertIn(pr["assigned_to_user_id"], (self.acc1.id, self.acc2.id))
+        self.assertEqual(pr["delivery_days"], 5)  # typed value wins over the PO lead time
+        self.assertEqual(pr["requested_by_name"], "Buyer One")  # HARIOM PERSON
+        self.assertIsNotNone(pr["company_name"])
+        # Nothing is set on the account side until a person sets it.
+        for col in ("gst_status", "sunil_status", "payment_status", "cust_bill_status"):
+            self.assertIsNone(pr[col], col)
         rid = pr["id"]
 
         listed = self.client.get("/api/account-workload/requests", headers=self.acc1_h).json()
         self.assertEqual(listed["total"], 1)
+        self.assertEqual(listed["items"][0]["sale_bill_no"], "SB-12")
 
-        d = self.client.get(f"/api/account-workload/requests/{rid}", headers=self.acc1_h).json()
-        self.assertTrue(d["verification_info"]["po_found"])
-        self.assertTrue(d["verification_info"]["supplier_found"])
-        self.assertEqual(d["verification_info"]["po"]["po_value"], 11000.0)
-        self.assertIn("check", d["allowed_actions"])
-        self.assertNotIn("approve", d["allowed_actions"])
+        row = self._cell(rid, "gst_status", "GST_OK", expected=None)
+        self.assertEqual((row["gst_status"], row["last_edited_by"]), ("GST_OK", "Accounts One"))
+        self._cell(rid, "gst_remarks", "  Checked on portal  ", expected=None)
+        self._cell(rid, "sunil_status", "Make Payment", expected=None)  # sheet label accepted
+        self._cell(rid, "sunil_remarks", "Pay today", expected=None)
+        self._cell(rid, "cust_bill_status", "NOT YET RECEIVED", expected=None, h=self.acc2_h)
+        row = self._cell(rid, "payment_status", "DONE", expected=None, h=self.acc2_h)
+        self.assertEqual((row["gst_remarks"], row["sunil_status"], row["payment_status"]),
+                         ("Checked on portal", "MAKE_PAYMENT", "DONE"))
+        # Same value again is a no-op (no extra history line).
+        self._cell(rid, "payment_status", "DONE", expected="DONE", h=self.acc2_h)
 
-        # Not verified until every check + GST is verified by a person.
-        self._acc(rid, "checks/supplier", {"status": "VERIFIED"})
-        r = self._acc(rid, "verify", {}, expect=400)
-        self.assertIn("Still open", r["detail"])
-        d = self._acc(rid, "checks/po", {"status": "VERIFIED"})
-        self.assertEqual(d["stage"], "IN_VERIFICATION")
-        self.assertEqual(d["gst_status"], "PENDING")
-        self._acc(rid, "approve", {}, expect=400)  # not verified yet
-
-        d = self._verify_all(rid)
-        self.assertEqual(d["stage"], "APPROVAL_PENDING")
-        self.assertEqual(d["verification_status"], "VERIFIED")
-        self.assertEqual(d["gst_checked_by"], "Accounts One")
-
-        self._acc(rid, "approve", {"approved_amount": 20000, "version": d["version"]}, expect=400)
-        d = self._acc(rid, "approve", {"approved_amount": 9000, "remarks": "Less retention", "version": d["version"]})
-        self.assertEqual(d["stage"], "APPROVED")
-        self.assertEqual(d["requested_amount"], 10000.0)
-        self.assertEqual(d["approved_amount"], 9000.0)
-        self.assertEqual(d["approved_by"], "Accounts One")
-        self.assertEqual(d["payment_status"], "APPROVED")
-        self.assertEqual(d["paid_amount"], 0.0)  # approval is not payment
-
-        # Requester sees the update.
+        # The requester sees the sheet columns, and was notified.
         mine = self.client.get(f"/api/payment-requests/{rid}", headers=self.user_h).json()
-        self.assertEqual(mine["approval_status"], "APPROVED")
-        self.assertNotIn("verification_info", mine)
+        self.assertEqual((mine["sunil_status"], mine["sunil_remarks"], mine["payment_status"]),
+                         ("MAKE_PAYMENT", "Pay today", "DONE"))
+        self.assertEqual(mine["allowed_actions"], [])  # submitted, not Wrong Details
+        notes = self.client.get("/api/notifications", headers=self.user_h).json()
+        items = notes["items"] if isinstance(notes, dict) else notes
+        self.assertTrue(any("PAYMENT STATUS set to DONE" in n["title"] for n in items), items)
 
-        d = self._acc(rid, "payment", {"status": "PAYMENT_INITIATED"})
-        self.assertEqual(d["stage"], "PAYMENT_PROCESSING")
-        # Partial payment needs reference + date; can't exceed remaining; PAID must be the full rest.
-        self._acc(rid, "payment", {"status": "PARTIALLY_PAID", "amount": 4000, "payment_date": "2026-12-01"}, expect=400)
-        self._acc(rid, "payment", {"status": "PARTIALLY_PAID", "amount": 99999, "payment_date": "2026-12-01",
-                                   "reference": "UTR1"}, expect=400)
-        d = self._acc(rid, "payment", {"status": "PARTIALLY_PAID", "amount": 4000, "payment_date": "2026-12-01",
-                                       "reference": "UTR1"})
-        self.assertEqual(d["payment_status"], "PARTIALLY_PAID")
-        self.assertEqual(d["remaining_amount"], 5000.0)
-        self._acc(rid, "payment", {"status": "PAID", "amount": 1000, "payment_date": "2026-12-02",
-                                   "reference": "UTR2"}, expect=400)
-        d = self._acc(rid, "payment", {"status": "PAID", "amount": 5000, "payment_date": "2026-12-02",
-                                       "reference": "UTR2"})
-        self.assertEqual(d["stage"], "COMPLETED")
-        self.assertEqual(d["paid_amount"], 9000.0)
-        self.assertEqual(len(d["payments"]), 2)
-        self._acc(rid, "payment", {"status": "PAYMENT_INITIATED"}, expect=409)
-        self._acc(rid, "reject", {"reason": "late"}, expect=400)
-
-        # Audit history: who did what, from → to.
-        actions = [e["action"] for e in d["history"]]
-        for a in ("CREATED", "SUBMITTED", "CHECK", "GST", "VERIFIED", "APPROVED", "PAYMENT"):
-            self.assertIn(a, actions)
-        gst_ev = next(e for e in d["history"] if e["action"] == "GST")
-        self.assertEqual((gst_ev["from_status"], gst_ev["to_status"], gst_ev["actor_name"]),
-                         ("PENDING", "VERIFIED", "Accounts One"))
+        # Audit history: who changed which cell, old → new.
+        d = self.client.get(f"/api/account-workload/requests/{rid}", headers=self.acc1_h).json()
+        cells = [(e["field"], e["from_status"], e["to_status"], e["actor_name"])
+                 for e in d["history"] if e["action"] == "CELL"]
+        self.assertEqual(len(cells), 6)
+        self.assertIn(("gst_status", None, "GST_OK", "Accounts One"), cells)
+        self.assertIn(("payment_status", None, "DONE", "Accounts Two"), cells)
+        self.assertIn("SUBMITTED", [e["action"] for e in d["history"]])
 
         s = self.client.get("/api/account-workload/summary", headers=self.acc1_h).json()
-        self.assertEqual(s["cards"]["completed"], 1)
-        self.assertEqual(s["cards"]["approved"], 1)
-        self.assertEqual(s["amounts"], {"requested": 10000.0, "approved": 9000.0, "paid": 9000.0, "outstanding": 0.0})
-        assignee = next(w for w in s["employees"] if w["user_id"] == d["assigned_to_user_id"])
-        self.assertEqual((assignee["assigned"], assignee["completed"], assignee["in_progress"]), (1, 1, 0))
-        names = {w["name"] for w in s["employees"]}
-        self.assertTrue({"Accounts One", "Accounts Two"} <= names)
+        self.assertEqual((s["cards"]["total"], s["cards"]["done"], s["cards"]["awaiting"]), (1, 1, 0))
+        self.assertEqual(s["amounts"]["done"], 10000.0)
+        gst = {b["value"]: b["count"] for b in s["gst_status"]}
+        self.assertEqual((gst["GST_OK"], gst["BLANK"]), (1, 0))
+        emp = {w["name"]: w for w in s["employees"]}
+        self.assertEqual((emp["Accounts One"]["edits"], emp["Accounts One"]["gst_updates"],
+                          emp["Accounts One"]["requests_handled"]), (4, 1, 1))
+        self.assertEqual((emp["Accounts Two"]["payments_done"], emp["Accounts Two"]["edits"]), (1, 2))
 
-        # Excel export carries the real row.
+        # Excel export: the sheet's own columns, in order, with sheet labels.
         x = self.client.get("/api/account-workload/export", headers=self.acc1_h)
         self.assertEqual(x.status_code, 200, x.text)
         from openpyxl import load_workbook
 
         wb = load_workbook(io.BytesIO(x.content))
-        self.assertEqual(wb.sheetnames, ["Payment Requests", "Payments", "Employee Workload", "Audit History"])
-        ws = wb["Payment Requests"]
+        self.assertEqual(wb.sheetnames, ["Advance Payment Sheet", "Employee Activity", "Audit History"])
+        ws = wb["Advance Payment Sheet"]
         header = [c.value for c in ws[1]]
-        row = [c.value for c in ws[2]]
-        self.assertEqual(row[header.index("Request ID")], pr["request_no"])
-        self.assertEqual(row[header.index("Paid Amount")], 9000)
-        self.assertEqual(row[header.index("GST Status")], "VERIFIED")
-        self.assertEqual(wb["Payments"].max_row, 3)
+        self.assertEqual(header[:17], [
+            "Timestamp", "COMPANY NAME", "SUPPLIER NAME", "AMOUNT", "MATERIAL DESCRIPTION",
+            "DELIVERY TIME (DAYS ONLY)", "HARIOM PERSON", "CUSTOMER NAME", "CUSTOMER PO NUMBER",
+            "SALE BILL NUMBER", "CUST BILL STATUS", "GST STATUS", "GST Remark", "SUNIL STATUS", "SUNIL Remark",
+            "PAYMENT STATUS", "PO / PI Attachment"])
+        self.assertNotIn("Email Address", header)
+        row = {h: c.value for h, c in zip(header, ws[2])}
+        self.assertEqual((row["SUPPLIER NAME"], row["AMOUNT"], row["GST STATUS"], row["SUNIL STATUS"],
+                          row["PAYMENT STATUS"], row["CUSTOMER PO NUMBER"], row["HARIOM PERSON"]),
+                         ("SHIVAM ENGINEERS", 10000, "GST OK", "Make Payment", "DONE", "CPO-77", "Buyer One"))
+        self.assertEqual(wb["Audit History"].cell(row=1, column=4).value, "Column")
 
-    def test_reject_requires_reason_and_blocks_payment_until_reopened(self):
+    def test_request_without_a_po(self):
+        # The sheet's form doesn't need a supplier PO: typed supplier is fine.
+        pr = self._create(supplier_po_no=None, supplier_name="NEW VENDOR", supplier_gst_number=None,
+                          material_description="Advance for castings", customer_name="GAMMA")
+        self.assertEqual((pr["supplier_name"], pr["supplier_po_no"], pr["customer_name"]),
+                         ("NEW VENDOR", None, "GAMMA"))
+        r = self.client.post("/api/payment-requests", headers=self.user_h, json={
+            "requested_amount": 10, "material_description": "x", "submit": True})
+        self.assertEqual(r.status_code, 400)  # no supplier
+        r = self.client.post("/api/payment-requests", headers=self.user_h, json={
+            "supplier_name": "NEW VENDOR", "requested_amount": 10, "submit": True})
+        self.assertEqual(r.status_code, 400)  # no material description to submit
+
+    def test_cell_validation(self):
         pr = self._create()
         rid = pr["id"]
-        self._acc(rid, "reject", {"reason": "   "}, expect=400)
-        d = self._acc(rid, "reject", {"reason": "Wrong PO"})
-        self.assertEqual((d["stage"], d["rejection_reason"], d["rejected_by"]), ("REJECTED", "Wrong PO", "Accounts One"))
-        self._acc(rid, "payment", {"status": "PAYMENT_INITIATED"}, expect=400)
-        self._acc(rid, "approve", {}, expect=400)
-        self._acc(rid, "checks/po", {"status": "VERIFIED"}, expect=400)
-        mine = self.client.get(f"/api/payment-requests/{rid}", headers=self.user_h).json()
-        self.assertEqual(mine["rejection_reason"], "Wrong PO")
-        self._acc(rid, "reopen", {}, expect=400)  # needs a reason
-        d = self._acc(rid, "reopen", {"remarks": "Supplier sent the right PO"})
-        self.assertEqual(d["stage"], "IN_VERIFICATION")
-        self.assertIsNone(d["rejection_reason"])
-        self.assertIn("REJECTED", [e["action"] for e in d["history"]])  # history kept
+        self._cell(rid, "payment_status", "PAID", expected=None, expect=400)  # not a sheet value
+        self._cell(rid, "gst_status", "VERIFIED", expected=None, expect=400)
+        self._cell(rid, "requested_amount", "", expected=10000, expect=400)
+        self._cell(rid, "requested_amount", "-5", expected=10000, expect=400)
+        self._cell(rid, "delivery_days", "soon", expected=None, expect=400)
+        self._cell(rid, "requested_by_name", "Someone", expected=None, expect=400)  # not editable
+        self._cell(rid, "stage", "DRAFT", expected=None, expect=400)
+        row = self._cell(rid, "requested_amount", "9,500".replace(",", ""), expected=10000)
+        self.assertEqual(row["requested_amount"], 9500.0)
+        row = self._cell(rid, "gst_status", "", expected=None)  # clearing a blank is a no-op
+        self.assertIsNone(row["gst_status"])
+        self._cell(rid, "gst_status", "URD", expected=None)
+        row = self._cell(rid, "gst_status", None, expected="URD")  # back to blank
+        self.assertIsNone(row["gst_status"])
+        self._cell(999999, "gst_status", "URD", expected=None, expect=404)
 
-    def test_correction_and_resubmission_resets_verification(self):
+    def test_two_people_editing_the_same_cell(self):
         pr = self._create()
         rid = pr["id"]
-        self._acc(rid, "checks/supplier", {"status": "VERIFIED"})
-        self._acc(rid, "gst", {"status": "REJECTED"}, expect=400)  # rejected GST needs remarks
-        self._acc(rid, "gst", {"status": "REJECTED", "remarks": "GSTIN belongs to another firm"})
-        self._acc(rid, "correction", {"remarks": ""}, expect=400)
-        d = self._acc(rid, "correction", {"remarks": "Fix the GST number"})
-        self.assertEqual(d["stage"], "CORRECTION_REQUIRED")
-        # Requester sees the remarks, edits and resubmits.
+        # Both saw a blank SUNIL STATUS; the first one wins.
+        self._cell(rid, "sunil_status", "SVP_APPROVAL", expected=None)
+        r = self._cell(rid, "sunil_status", "MAKE_PAYMENT", expected=None, h=self.acc2_h, expect=409)
+        self.assertIn("Accounts One", r["detail"])
+        self.assertIn("SVP Approval", r["detail"])
+        # A different cell on the same row is not blocked.
+        self._cell(rid, "gst_status", "GST_OK", expected=None, h=self.acc2_h)
+        # With the fresh value it goes through.
+        row = self._cell(rid, "sunil_status", "MAKE_PAYMENT", expected="SVP_APPROVAL", h=self.acc2_h)
+        self.assertEqual(row["sunil_status"], "MAKE_PAYMENT")
+        sunil = self.db.scalars(select(PaymentRequestEvent).where(
+            PaymentRequestEvent.payment_request_id == rid, PaymentRequestEvent.field == "sunil_status")).all()
+        self.assertEqual([(e.from_status, e.to_status) for e in sunil],
+                         [(None, "SVP_APPROVAL"), ("SVP_APPROVAL", "MAKE_PAYMENT")])
+
+    def test_wrong_details_correct_and_resubmit(self):
+        pr = self._create()
+        rid = pr["id"]
+        # Submitted and not flagged: the requester can't edit.
+        up = self.client.patch(f"/api/payment-requests/{rid}", headers=self.user_h, json={"sale_bill_no": "SB-1"})
+        self.assertEqual(up.status_code, 400)
+        self._cell(rid, "sunil_status", "WRONG_DETAILS", expected=None)
+        self._cell(rid, "sunil_remarks", "Sale bill number missing", expected=None)
         mine = self.client.get(f"/api/payment-requests/{rid}", headers=self.user_h).json()
-        self.assertEqual(mine["correction_remarks"], "Fix the GST number")
+        self.assertEqual(mine["sunil_remarks"], "Sale bill number missing")
         self.assertIn("edit", mine["allowed_actions"])
         bad = self.client.patch(f"/api/payment-requests/{rid}", headers=self.user_h,
                                 json={"supplier_gst_number": "NOT-A-GSTIN", "version": mine["version"]})
         self.assertEqual(bad.status_code, 400)
         up = self.client.patch(f"/api/payment-requests/{rid}", headers=self.user_h,
-                               json={"supplier_gst_number": "27ABCDE1234F1Z6", "version": mine["version"]})
+                               json={"sale_bill_no": "SB-99", "version": mine["version"]})
         self.assertEqual(up.status_code, 200, up.text)
         sub = self.client.post(f"/api/payment-requests/{rid}/submit", headers=self.user_h,
                                json={"version": up.json()["version"]})
         self.assertEqual(sub.status_code, 200, sub.text)
         out = sub.json()
-        self.assertEqual(out["stage"], "NEW")
-        self.assertEqual(out["resubmission_count"], 1)
-        self.assertEqual(out["gst_status"], "PENDING")
-        self.assertTrue(all(c["status"] == "PENDING" for c in out["checks"].values()))
-        # Second submit of the same request is refused.
+        self.assertEqual((out["sale_bill_no"], out["sunil_status"], out["resubmission_count"]), ("SB-99", None, 1))
+        self.assertEqual(out["sunil_remarks"], "Sale bill number missing")  # kept for the record
         again = self.client.post(f"/api/payment-requests/{rid}/submit", headers=self.user_h, json={})
         self.assertEqual(again.status_code, 409)
+        # A stale form version is refused.
+        self._cell(rid, "sunil_status", "WRONG_DETAILS", expected=None)
+        stale = self.client.patch(f"/api/payment-requests/{rid}", headers=self.user_h,
+                                  json={"sale_bill_no": "SB-100", "version": mine["version"]})
+        self.assertEqual(stale.status_code, 409)
 
-    def test_duplicate_open_request_is_refused(self):
-        self._create()
+    def test_duplicate_submission_is_refused(self):
+        self._create(customer_po_no="CPO-1")
         r = self.client.post("/api/payment-requests", headers=self.user_h, json={
-            "supplier_po_no": "101", "supplier_name": "SHIVAM ENGINEERS", "supplier_gst_number": GST,
+            "supplier_po_no": "101", "supplier_name": "SHIVAM ENGINEERS", "customer_po_no": "CPO-1",
             "requested_amount": 10000, "submit": True})
         self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("already exists", r.json()["detail"])
         # A draft is fine (not submitted); a different amount is a different bill.
         self._create(submit=False)
         self._create(requested_amount=2500)
-
-    def test_concurrent_approvals_only_one_wins(self):
-        pr = self._create()
-        d = self._verify_all(pr["id"])
-        v = d["version"]
-        first = self._acc(pr["id"], "approve", {"version": v})
-        self.assertEqual(first["stage"], "APPROVED")
-        # Second employee acted on the same (now stale) version.
-        self._acc(pr["id"], "approve", {"version": v}, h=self.acc2_h, expect=409)
-        self._acc(pr["id"], "reject", {"reason": "dup", "version": v}, h=self.acc2_h, expect=409)
-        approvals = self.db.scalars(select(PaymentRequestEvent).where(
-            PaymentRequestEvent.payment_request_id == pr["id"], PaymentRequestEvent.action == "APPROVED")).all()
-        self.assertEqual(len(approvals), 1)
-
-    def test_failed_payment_then_retry(self):
-        pr = self._create()
-        d = self._verify_all(pr["id"])
-        self._acc(pr["id"], "approve", {"version": d["version"]})
-        self._acc(pr["id"], "payment", {"status": "PAYMENT_INITIATED"})
-        self._acc(pr["id"], "payment", {"status": "FAILED"}, expect=400)  # needs a reason
-        d = self._acc(pr["id"], "payment", {"status": "FAILED", "remarks": "Bank rejected: IFSC"})
-        self.assertEqual((d["payment_status"], d["stage"], d["paid_amount"]), ("FAILED", "PAYMENT_PROCESSING", 0.0))
-        d = self._acc(pr["id"], "payment", {"status": "PAID", "amount": 10000, "payment_date": "2026-12-03",
-                                            "reference": "UTR9"})
-        self.assertEqual(d["stage"], "COMPLETED")
 
     def test_employee_requester_scope(self):
         opts = self.client.get("/api/eportal/payment-requests/po-options", headers=self.emp_h).json()
         self.assertEqual({o["supplier_po_no"] for o in opts}, {"101"})  # own PO only
         r = self.client.post("/api/eportal/payment-requests", headers=self.emp_h, json={
-            "supplier_po_no": "202", "supplier_gst_number": GST, "requested_amount": 100, "submit": True})
+            "supplier_po_no": "202", "requested_amount": 100, "submit": True})
         self.assertEqual(r.status_code, 400)  # someone else's PO
         mine = self._create(h=self.emp_h, base="/api/eportal/payment-requests")
         self.assertEqual(mine["requested_by_kind"], "employee")
@@ -349,22 +336,34 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/account-workload/requests", headers=self.acc1_h).json()["total"], 0)
         self.assertEqual(
             self.client.get(f"/api/account-workload/requests/{draft['id']}", headers=self.acc1_h).status_code, 404)
+        self._cell(draft["id"], "gst_status", "URD", expected=None, expect=404)
         self.assertEqual(self.client.delete(f"/api/payment-requests/{draft['id']}", headers=self.user_h).status_code, 200)
 
-    def test_filters_and_assignment(self):
+    def test_filters_views_and_live_token(self):
         a = self._create()
         b = self._create(requested_amount=500)
-        self._acc(a["id"], "assign", {"assignee_id": self.acc2.id})
-        self._acc(b["id"], "assign", {"assignee_id": self.acc1.id})
-        self._acc(b["id"], "assign", {"assignee_id": self.admin_h and 999999}, expect=400)
-        f = self.client.get(f"/api/account-workload/requests?assigned_to={self.acc2.id}", headers=self.acc1_h).json()
-        self.assertEqual([i["id"] for i in f["items"]], [a["id"]])
-        f = self.client.get("/api/account-workload/requests?q=SHIVAM&gst_status=PENDING", headers=self.acc1_h).json()
-        self.assertEqual(f["total"], 2)
-        f = self.client.get("/api/account-workload/requests?po=999", headers=self.acc1_h).json()
-        self.assertEqual(f["total"], 0)
+        self._cell(a["id"], "payment_status", "DONE", expected=None, h=self.acc2_h)
+        self._cell(b["id"], "gst_status", "GST_NOT_OK", expected=None)
+
+        def ids(qs):
+            r = self.client.get(f"/api/account-workload/requests?{qs}", headers=self.acc1_h)
+            self.assertEqual(r.status_code, 200, r.text)
+            return sorted(i["id"] for i in r.json()["items"])
+
+        self.assertEqual(ids("payment_status=DONE"), [a["id"]])
+        self.assertEqual(ids("payment_status=BLANK"), [b["id"]])
+        self.assertEqual(ids("payment_status=DONE,BLANK"), sorted([a["id"], b["id"]]))
+        self.assertEqual(ids("gst_status=GST_NOT_OK"), [b["id"]])
+        self.assertEqual(ids(f"edited_by={self.acc2.id}"), [a["id"]])
+        self.assertEqual(ids("q=SHIVAM"), sorted([a["id"], b["id"]]))
+        self.assertEqual(ids("supplier=nobody"), [])
+        self.assertEqual(self.client.get("/api/account-workload/requests?edited_by=x",
+                                         headers=self.acc1_h).status_code, 400)
+        # Requester views.
+        mine = self.client.get("/api/payment-requests?view=DONE", headers=self.user_h).json()
+        self.assertEqual([i["id"] for i in mine["items"]], [a["id"]])
         tok1 = self.client.get("/api/account-workload/changes", headers=self.acc1_h).json()["token"]
-        self._acc(a["id"], "remarks", {"remarks": "Called supplier"})
+        self._cell(a["id"], "cust_bill_status", "Payment Received", expected=None)
         tok2 = self.client.get("/api/account-workload/changes", headers=self.acc1_h).json()["token"]
         self.assertNotEqual(tok1, tok2)
 
