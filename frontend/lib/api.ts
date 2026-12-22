@@ -35,6 +35,7 @@ import type {
   WorkloadUserDetail,
   WorkloadCustomerDetail,
   WorkloadSignalQty,
+  WorkloadSignalDetail,
   PoCancelRequestRow,
   CancelRequestResult,
   CommunicationDashboard,
@@ -1209,6 +1210,12 @@ export const api = {
     http<WorkloadSignalQty>(
       `/api/reports/workload/customer-detail/signal-lines?name=${encodeURIComponent(name)}&signal=${encodeURIComponent(signal)}`,
     ),
+  workloadSignalDetail: (signal: string) =>
+    http<WorkloadSignalDetail>(`/api/reports/workload/signal-detail?signal=${encodeURIComponent(signal)}`),
+  workloadSignalLines: (signal: string) =>
+    http<WorkloadSignalQty>(`/api/reports/workload/signal-detail/lines?signal=${encodeURIComponent(signal)}`),
+  workloadSignalExportUrl: (signal: string) =>
+    `/api/reports/workload/signal-detail/export?signal=${encodeURIComponent(signal)}`,
   workloadExportUrl: () => `/api/reports/workload/export`,
   workloadUserExportUrl: (userId: number) => `/api/reports/workload/users/${userId}/export`,
   workloadSupplierExportUrl: (supplierId: number) =>

@@ -737,11 +737,20 @@ def _signal_quantity_lines(
         raise HTTPException(422, "name and signal are required")
     R = ProcurementRecord
     own = _po_scope(scope)
-    clause = (func.upper(R.customer_name) == key) & _pending_line_clause(R) & (
-        func.upper(func.coalesce(R.signal, "")) == sig
-    ) & own
     if not db.scalar(select(func.count(R.id)).where(func.upper(R.customer_name) == key, own)):
         raise HTTPException(404, "Customer not found")
+    return {
+        "customer_name": (name or "").strip(),
+        **_quantity_lines(db, (func.upper(R.customer_name) == key) & own, sig),
+    }
+
+
+def _quantity_lines(db: Session, base: Any, sig: str) -> dict[str, Any]:
+    """Pending lines matching ``base`` whose signal is ``sig``, with buyer and
+    PO / GRN / invoiced / leftover quantities. Shared by the per-customer and
+    the company-wide signal drill-downs."""
+    R = ProcurementRecord
+    clause = base & _pending_line_clause(R) & (func.upper(func.coalesce(R.signal, "")) == sig)
     recs = db.scalars(select(R).where(clause)).all()
 
     buyer_names = _buyer_names(db, {(r.owner_emp_code or "").strip() for r in recs})
@@ -792,12 +801,68 @@ def _signal_quantity_lines(
         return round(sum(x[k] or 0 for x in rows), 3)
 
     return {
-        "customer_name": (name or "").strip(),
         "signal": sig,
         "count": len(rows),
         "totals": {k: _total(k) for k in ("po_qty", "grn_qty", "invoiced_qty", "leftover_qty")},
         "rows": rows,
     }
+
+
+# ── Company-wide signal drill-down ───────────────────────────────────────────
+# Overview → "Overall PO signal mix" → click Black (420): the follow-up report
+# for exactly those 420 lines, across every customer and supplier (lines with
+# no customer included, so the list always equals the count). A `user` gets
+# only their own lines, like every other workload view.
+_SIGNALS = ("GREEN", "YELLOW", "RED", "BLACK")
+
+
+def _clean_signal(signal: Optional[str]) -> str:
+    sig = (signal or "").strip().upper()
+    if sig not in _SIGNALS:
+        raise HTTPException(422, f"signal must be one of {', '.join(_SIGNALS)}")
+    return sig
+
+
+def _overall_signal_detail(
+    db: Session, signal: Optional[str], scope: Optional[StaffScope] = None
+) -> dict[str, Any]:
+    sig = _clean_signal(signal)
+    R = ProcurementRecord
+    own = _po_scope(scope)
+    po_d = _po_dict(db.execute(select(*_po_measures()).where(own)).one())
+    rows = _pending_po_rows(
+        db, own & (func.upper(func.coalesce(R.signal, "")) == sig)
+    )
+
+    def _distinct(key: str) -> int:
+        return len({(r.get(key) or "").strip().upper() for r in rows if (r.get(key) or "").strip()})
+
+    return {
+        "signal": sig,
+        "pos": po_d,
+        "count": len(rows),
+        "suppliers": _distinct("supplier_name"),
+        "customers": _distinct("customer_name"),
+        "buyers": _distinct("buyer_emp_code"),
+        "overdue": sum(1 for r in rows if (r["days_overdue"] or 0) > 0),
+        "never_followed_up": sum(1 for r in rows if not r["followup_count"]),
+        "followups": sum(r["followup_count"] for r in rows),
+        "pending_pos": rows,
+    }
+
+
+@router.get("/workload/signal-detail")
+def workload_signal_detail(
+    signal: str, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> dict[str, Any]:
+    return _overall_signal_detail(db, signal, scope)
+
+
+@router.get("/workload/signal-detail/lines")
+def workload_signal_lines(
+    signal: str, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> dict[str, Any]:
+    return {"customer_name": None, **_quantity_lines(db, _po_scope(scope), _clean_signal(signal))}
 
 
 @router.get("/workload/customer-detail/signal-lines")
@@ -1109,6 +1174,45 @@ def workload_user_export(
     return _xlsx_response(_entity_workbook(d, rows), f"workload-{slug or 'user'}.xlsx")
 
 
+def _add_quantity_sheet(wb: Any, q: dict[str, Any]) -> None:
+    _add_sheet(
+        wb, f'{q["signal"].title()} Quantities',
+        ["Customer", "Buyer", "Buyer Code", "Supplier", "PO No.", "Material", "UOM",
+         "PO Qty", "GRN Qty", "Leftover Qty (PO - GRN)", "Invoiced Qty (ASN)"],
+        [[x["customer_name"], x["buyer_name"], x["buyer_emp_code"], x["supplier_name"],
+          x["supplier_po_no"], x["material_name"], x["uom"], x["po_qty"], x["grn_qty"],
+          x["leftover_qty"], x["invoiced_qty"]] for x in q["rows"]],
+    )
+
+
+@router.get("/workload/signal-detail/export")
+def workload_signal_export(
+    signal: str, db: Session = Depends(get_db), scope: WorkloadScopeDep = None
+) -> StreamingResponse:
+    from openpyxl import Workbook
+
+    d = _overall_signal_detail(db, signal, scope)
+    sig = d["signal"]
+    wb = Workbook()
+    _add_sheet(wb, "Summary", ["Metric", "Value"], [
+        ["Report", f"{sig.title()} POs — follow-up report"],
+        ["Generated", datetime.utcnow()],
+        [f"{sig.title()} PO lines", d["count"]],
+        ["Overdue (ship date passed)", d["overdue"]],
+        ["Never followed up", d["never_followed_up"]],
+        ["Follow-ups made", d["followups"]],
+        ["Suppliers", d["suppliers"]], ["Customers", d["customers"]],
+        ["Buyers", d["buyers"]],
+        ["All pending POs", d["pos"]["pending"]],
+        *_signal_rows(d["pos"]),
+    ])
+    _add_sheet(wb, f"{sig.title()} PO Lines", _PENDING_PO_HEADERS,
+               _pending_po_sheet_rows(d["pending_pos"]))
+    _add_quantity_sheet(wb, _quantity_lines(db, _po_scope(scope), sig))
+    stamp = datetime.utcnow().strftime("%Y-%m-%d")
+    return _xlsx_response(_workbook_bytes(wb), f"workload-{sig.lower()}-pos-{stamp}.xlsx")
+
+
 @router.get("/workload/customer-detail/export")
 def workload_customer_export(
     name: str, signal: Optional[str] = None, db: Session = Depends(get_db),
@@ -1129,15 +1233,7 @@ def workload_customer_export(
     _add_sheet(wb, "PO Lines", _CUSTOMER_PO_HEADERS,
                _customer_po_sheet_rows(d["pending_pos"]))
     if d["signal_filter"]:
-        q = _signal_quantity_lines(db, name, d["signal_filter"], scope)
-        _add_sheet(
-            wb, f'{d["signal_filter"].title()} Quantities',
-            ["Customer", "Buyer", "Buyer Code", "Supplier", "PO No.", "Material", "UOM",
-             "PO Qty", "GRN Qty", "Leftover Qty (PO - GRN)", "Invoiced Qty (ASN)"],
-            [[x["customer_name"], x["buyer_name"], x["buyer_emp_code"], x["supplier_name"],
-              x["supplier_po_no"], x["material_name"], x["uom"], x["po_qty"], x["grn_qty"],
-              x["leftover_qty"], x["invoiced_qty"]] for x in q["rows"]],
-        )
+        _add_quantity_sheet(wb, _signal_quantity_lines(db, name, d["signal_filter"], scope))
     slug = "".join(
         ch for ch in (d["customer_name"] or "customer") if ch.isalnum() or ch in " -_"
     ).strip().replace(" ", "-")[:40]

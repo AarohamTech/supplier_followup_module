@@ -107,7 +107,9 @@ export default function SignalQuantityTable({ data }: { data: WorkloadSignalQty 
             {rows.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-4 py-8 text-center text-brand-muted">
-                  {data.rows.length ? "No lines match the filter." : `No ${data.signal} lines for this customer.`}
+                  {data.rows.length
+                    ? "No lines match the filter."
+                    : `No ${data.signal} lines${data.customer_name ? " for this customer" : ""}.`}
                 </td>
               </tr>
             )}

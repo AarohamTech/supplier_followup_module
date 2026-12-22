@@ -189,6 +189,8 @@ export default function WorkloadReportView({
               yellow={data.overall.pos.yellow}
               red={data.overall.pos.red}
               black={data.overall.pos.black}
+              // Click a count (e.g. Black 420) → the follow-up report of those lines.
+              onSliceClick={(s) => router.push(`/reports/workload/signal?signal=${s}`)}
             />
 
             <div className="card p-4">

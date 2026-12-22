@@ -213,3 +213,68 @@ class CustomerPoColumnTests(unittest.TestCase):
 
     def test_other_exports_keep_po_no(self):
         self.assertEqual(reports._PENDING_PO_HEADERS[0], "PO No")
+
+
+class OverallSignalDrillDownTests(unittest.TestCase):
+    """Overview → "Overall PO signal mix" → click a count (e.g. Black 420): the
+    follow-up report of exactly those lines across every customer/supplier."""
+
+    setUp = SignalQuantityTests.setUp
+    tearDown = SignalQuantityTests.tearDown
+
+    def _add_no_customer_black(self):
+        from app.models import ProcurementRecord
+        self.db.add(ProcurementRecord(crm_no="C8", supplier_po_no="PO-8", material_name="Loose",
+                                      supplier_name="GAMMA CASTINGS", customer_name=None,
+                                      signal="BLACK", owner_emp_code="1010000302",
+                                      followup_count=2))
+        self.db.commit()
+
+    def test_list_equals_overview_count_including_lines_without_customer(self):
+        self._add_no_customer_black()
+        overall = reports.workload_report(db=self.db)["overall"]["pos"]
+        d = reports.workload_signal_detail(signal="black", db=self.db)
+        self.assertEqual(d["signal"], "BLACK")
+        self.assertEqual(d["count"], overall["black"])
+        self.assertEqual(d["count"], 4)  # 3 for the customer + 1 with no customer
+        self.assertEqual(len(d["pending_pos"]), d["count"])
+        self.assertEqual({r["signal"].upper() for r in d["pending_pos"]}, {"BLACK"})
+        self.assertEqual(d["suppliers"], 3)
+        self.assertEqual(d["customers"], 1)
+        self.assertEqual(d["buyers"], 1)
+        self.assertEqual(d["followups"], 2)
+        self.assertEqual(d["never_followed_up"], 3)
+        # The quantity view lists the same lines.
+        q = reports.workload_signal_lines(signal="BLACK", db=self.db)
+        self.assertEqual(q["count"], d["count"])
+        # Every signal adds up to the overview split.
+        for s in ("GREEN", "YELLOW", "RED", "BLACK"):
+            self.assertEqual(reports.workload_signal_detail(signal=s, db=self.db)["count"],
+                             overall[s.lower()], s)
+
+    def test_unknown_signal_is_refused(self):
+        for bad in ("", "BLUE", "ALL"):
+            with self.assertRaises(HTTPException) as e:
+                reports.workload_signal_detail(signal=bad, db=self.db)
+            self.assertEqual(e.exception.status_code, 422)
+
+    def test_export(self):
+        self._add_no_customer_black()
+        resp = reports.workload_signal_export(signal="BLACK", db=self.db)
+
+        async def _collect():
+            return b"".join([c async for c in resp.body_iterator])
+        wb = load_workbook(io.BytesIO(asyncio.run(_collect())))
+        self.assertEqual(wb.sheetnames, ["Summary", "Black PO Lines", "Black Quantities"])
+        lines = wb["Black PO Lines"]
+        self.assertEqual(lines.max_row, 5)  # header + 4 black lines
+        headers = [c.value for c in lines[1]]
+        for h in ("PO No", "Buyer", "Supplier", "Days Overdue", "Follow-ups", "Commitment Date"):
+            self.assertIn(h, headers)
+        self.assertEqual(wb["Black Quantities"].max_row, 5)
+        self.assertIn("black-pos", resp.headers["content-disposition"])
+
+    def test_customer_drilldown_still_names_the_customer(self):
+        d = reports.workload_customer_signal_lines(name=CUST, signal="BLACK", db=self.db)
+        self.assertEqual(d["customer_name"], CUST)
+        self.assertEqual(d["count"], 3)

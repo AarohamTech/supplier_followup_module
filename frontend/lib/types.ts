@@ -487,8 +487,24 @@ export interface WorkloadSignalQtyLine {
   leftover_qty?: number | null;
 }
 
+/** Overview → "Overall PO signal mix" → click a count: the follow-up report
+ *  of every pending line with that signal (company-wide, or own lines for a user). */
+export interface WorkloadSignalDetail {
+  signal: string;
+  pos: WorkloadPoStats;
+  count: number;
+  suppliers: number;
+  customers: number;
+  buyers: number;
+  overdue: number;
+  never_followed_up: number;
+  followups: number;
+  pending_pos: WorkloadPendingPo[];
+}
+
 export interface WorkloadSignalQty {
-  customer_name: string;
+  /** null for the company-wide signal drill-down. */
+  customer_name: string | null;
   signal: string;
   count: number;
   totals: { po_qty: number; grn_qty: number; invoiced_qty: number; leftover_qty: number };

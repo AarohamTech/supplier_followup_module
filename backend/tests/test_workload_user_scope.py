@@ -124,6 +124,24 @@ class WorkloadUserScopeTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["rows"], [])  # Bob's BLACK line under CUST ONE stays hidden
 
+    def test_overall_signal_drilldown_is_scoped(self):
+        url = "/api/reports/workload/signal-detail?signal=BLACK"
+        r = self._get(url, "alice@example.com")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["count"], r.json()["pending_pos"]), (0, []))  # Bob's BLACK hidden
+        r = self._get("/api/reports/workload/signal-detail?signal=RED", "alice@example.com")
+        self.assertEqual([p["material_name"] for p in r.json()["pending_pos"]], ["Alice item"])
+        for email in ("mgr@example.com", "admin@example.com"):
+            r = self._get(url, email)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["count"], 2, email)
+            self.assertEqual(
+                self._get("/api/reports/workload/signal-detail/export?signal=BLACK", email).status_code,
+                200)
+            self.assertEqual(
+                self._get("/api/reports/workload/signal-detail/lines?signal=BLACK", email).json()["count"],
+                2)
+
     def test_export_is_scoped(self):
         r = self._get("/api/reports/workload/export", "alice@example.com")
         self.assertEqual(r.status_code, 200, r.text)
