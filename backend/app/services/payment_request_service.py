@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Iterable, Optional
@@ -772,7 +773,8 @@ def _notify_submitted(db: Session, r: PaymentRequest, *, resubmitted: bool) -> N
         type="payment_request_submitted",
         title=f"Payment request {r.request_no} {verb}",
         body=f"{r.hariom_person or r.requested_by_name or ''} · {r.supplier_name or ''} · ₹{_dec(r.requested_amount):,.2f}",
-        link=f"/account-workload?request={r.id}",
+        # company: the sheet lists every company, and request ids repeat across them.
+        link=f"/account-workload?request={r.id}" + (f"&company={r.company_code}" if r.company_code else ""),
         supplier_po_no=r.supplier_po_no,
     )
 
@@ -861,6 +863,88 @@ def list_for_account(db: Session, f: dict[str, Any], *, page: int = 1, size: int
     return _paged(db, apply_filters(select(PR), f), page, size, sort)
 
 
+# ── One sheet over every company ──────────────────────────────────────────────
+# Each company keeps its requests in its own schema. Accounts works one sheet,
+# so the account endpoints read every company they may use and merge the rows.
+# Each row carries `company_key` (its company's code); row actions send it back
+# so they reach that company's schema.
+@dataclass
+class SheetSource:
+    code: Optional[str]
+    name: Optional[str]
+    db: Session
+
+
+SORT_ATTRS = {
+    "timestamp": "submitted_at",
+    "updated": "updated_at",
+    "amount": "requested_amount",
+    "request_no": "id",
+    "supplier": "supplier_name",
+    "customer": "customer_name",
+}
+
+
+def tag_row(out: dict[str, Any], src: SheetSource) -> dict[str, Any]:
+    out["company_key"] = src.code
+    out["company_label"] = src.name
+    return out
+
+
+def _sheet_rows(srcs: list[SheetSource], f: dict[str, Any]) -> list[tuple[PaymentRequest, SheetSource]]:
+    found: list[tuple[PaymentRequest, SheetSource]] = []
+    for src in srcs:
+        found += [(r, src) for r in src.db.scalars(apply_filters(select(PR), f)).all()]
+    return found
+
+
+def list_for_sheet(srcs: list[SheetSource], f: dict[str, Any], *, page: int = 1, size: int = 100,
+                   sort: str = "-timestamp") -> dict[str, Any]:
+    if len(srcs) == 1:
+        out = list_for_account(srcs[0].db, f, page=page, size=size, sort=sort)
+        out["items"] = [tag_row(i, srcs[0]) for i in out["items"]]
+        return out
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 50), 500))
+    attr = SORT_ATTRS.get(sort.lstrip("-"), "submitted_at")
+    found = _sheet_rows(srcs, f)
+
+    def key(item: tuple[PaymentRequest, SheetSource]) -> tuple:
+        v = getattr(item[0], attr)
+        return (v is None, v.lower() if isinstance(v, str) else v)
+
+    found.sort(key=lambda item: item[0].id, reverse=True)
+    found.sort(key=key, reverse=sort.startswith("-"))
+    chunk = found[(page - 1) * size: page * size]
+    atts: dict[int, dict[int, list[MessageAttachment]]] = {}
+    for src in srcs:
+        ids = [r.id for r, s in chunk if s is src]
+        atts[id(src)] = attachments_for(src.db, ids) if ids else {}
+    items = [tag_row(row_out(r, atts[id(s)].get(r.id, [])), s) for r, s in chunk]
+    return {"items": items, "total": len(found), "page": page, "size": size}
+
+
+def sheet_change_token(srcs: list[SheetSource]) -> str:
+    return "|".join(change_token(src.db) for src in srcs)
+
+
+def _merge_employees(lists: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Employee activity per company, added up per person (users are shared)."""
+    merged: dict[int, dict[str, Any]] = {}
+    for rows in lists:
+        for w in rows:
+            m = merged.get(w["user_id"])
+            if m is None:
+                merged[w["user_id"]] = dict(w)
+                continue
+            for k in ("requests_handled", "edits", "gst_updates", "sunil_updates", "payment_updates", "payments_done"):
+                m[k] += w[k]
+            m["is_active"] = m["is_active"] or w["is_active"]
+            if w["last_activity"] and (m["last_activity"] is None or w["last_activity"] > m["last_activity"]):
+                m["last_activity"] = w["last_activity"]
+    return list(merged.values())
+
+
 def change_token(db: Session) -> str:
     """Cheap fingerprint of the whole sheet: any submit / cell edit / upload
     changes it (every change writes an event). The page polls this and only
@@ -925,9 +1009,13 @@ def employee_activity(db: Session, f: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def summary(db: Session, f: dict[str, Any]) -> dict[str, Any]:
+    return summary_for_sheet([SheetSource(None, None, db)], f)
+
+
+def summary_for_sheet(srcs: list[SheetSource], f: dict[str, Any]) -> dict[str, Any]:
     from . import attachment_service
 
-    rows = list(db.scalars(apply_filters(select(PR), f)).all())
+    rows = [r for r, _ in _sheet_rows(srcs, f)]
     pay = {b["value"]: b for b in _breakdown(rows, "payment_status")}
     cards = {
         "total": len(rows),
@@ -971,10 +1059,10 @@ def summary(db: Session, f: dict[str, Any]) -> dict[str, Any]:
         "payment_status": list(pay.values()),
         "gst_status": _breakdown(rows, "gst_status"),
         "sunil_status": _breakdown(rows, "sunil_status"),
-        "employees": employee_activity(db, f),
+        "employees": _merge_employees([employee_activity(src.db, f) for src in srcs]),
         "daily": list(days.values()),
         "attachments_enabled": attachment_service.storage_enabled(),
-        "change_token": change_token(db),
+        "change_token": sheet_change_token(srcs),
     }
 
 
@@ -1064,18 +1152,31 @@ EXPORT_HEADERS = [
     "CUST BILL STATUS", "GST STATUS", "GST Remark", "ACCOUNT STATUS", "ACCOUNT Remark", "PAYMENT STATUS",
     "PO / PI Attachment",
     "Request ID", "Supplier PO", "Supplier GST Number", "Requester Remarks", "Last Edited By", "Last Updated",
+    "H-Connect Company",
 ]
 
 
 def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
+    return export_sheet([SheetSource(None, None, db)], f)
+
+
+def export_sheet(srcs: list[SheetSource], f: dict[str, Any]) -> bytes:
     from io import BytesIO
 
     from openpyxl import Workbook
     from openpyxl.styles import Font
 
-    rows = list(db.scalars(apply_filters(select(PR), f).order_by(PR.submitted_at, PR.id)).all())
-    ids = [r.id for r in rows]
-    atts = attachments_for(db, ids)
+    found = _sheet_rows(srcs, f)
+    found.sort(key=lambda item: (item[0].submitted_at is None, item[0].submitted_at or datetime.min, item[0].id))
+    atts: dict[int, dict[int, list[MessageAttachment]]] = {}
+    events: list[tuple[PaymentRequest, Any]] = []
+    for src in srcs:
+        mine = {r.id: r for r, s in found if s is src}
+        atts[id(src)] = attachments_for(src.db, list(mine))
+        if mine:
+            events += [(mine[e.payment_request_id], e) for e in src.db.scalars(
+                select(EV).where(EV.payment_request_id.in_(list(mine))).order_by(EV.payment_request_id, EV.id)
+            ).all()]
 
     def fmt(v: Any) -> Any:
         if isinstance(v, Decimal):
@@ -1103,10 +1204,10 @@ def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
         r.delivery_days, r.hariom_person or r.requested_by_name, r.customer_contact_person, r.customer_name, r.customer_po_no, r.sale_bill_no,
         r.cust_bill_status, label("gst_status", r.gst_status), r.gst_remarks,
         label("sunil_status", r.sunil_status), r.sunil_remarks, label("payment_status", r.payment_status),
-        ", ".join(a.filename for a in atts.get(r.id, [])) or None,
+        ", ".join(a.filename for a in atts[id(src)].get(r.id, [])) or None,
         r.request_no, " / ".join(x for x in (r.supplier_po_no, r.po_no) if x) or None, r.supplier_gst_number,
-        r.request_remarks, r.last_edited_by, r.updated_at,
-    ] for r in rows])
+        r.request_remarks, r.last_edited_by, r.updated_at, src.name,
+    ] for r, src in found])
 
     sheet(wb, "Employee Activity", ["Account Employee", "Requests Handled", "GST Updates", "ACCOUNT Status Updates",
                                     "Payment Status Updates", "Payments Marked DONE", "Total Edits",
@@ -1114,21 +1215,16 @@ def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
           [[w["name"], w["requests_handled"], w["gst_updates"], w["sunil_updates"], w["payment_updates"],
             w["payments_done"], w["edits"],
             w["last_activity"].replace(tzinfo=None) if w["last_activity"] else None]
-           for w in employee_activity(db, f)])
-
-    by_id = {r.id: r for r in rows}
-    events = db.scalars(
-        select(EV).where(EV.payment_request_id.in_(ids)).order_by(EV.payment_request_id, EV.id)
-    ).all() if ids else []
+           for w in _merge_employees([employee_activity(src.db, f) for src in srcs])])
 
     def shown(field: Optional[str], v: Optional[str]) -> Optional[str]:
         return label(field, v) if field in CHOICES else v
 
     sheet(wb, "Audit History", ["Request ID", "When", "Action", "Column", "Old Value", "New Value", "Amount",
                                 "Remarks", "By", "Role"],
-          [[by_id[e.payment_request_id].request_no, e.created_at, e.action, e.field,
+          [[r.request_no, e.created_at, e.action, e.field,
             shown(e.field, e.from_status), shown(e.field, e.to_status), e.amount, e.remarks, e.actor_name,
-            e.actor_kind] for e in events])
+            e.actor_kind] for r, e in events])
 
     buf = BytesIO()
     wb.save(buf)

@@ -2191,6 +2191,9 @@ export interface PaymentRequestRow {
   last_edited_at: string | null;
   resubmission_count: number;
   attachments: PaymentAttachment[];
+  /** Account sheet only: the H-Connect company the row lives in (send it back on row actions). */
+  company_key?: string | null;
+  company_label?: string | null;
 }
 
 export interface PaymentRequestDetail extends PaymentRequestRow {

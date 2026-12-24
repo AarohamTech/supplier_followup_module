@@ -1880,19 +1880,25 @@ export const accountWorkloadApi = {
     http<PaymentRequestPage>(`${AW}/requests${qs({ ...f, ...p })}`),
   changes: () => http<{ token: string }>(`${AW}/changes`),
   exportUrl: (f: AccountWorkloadFilters) => `${AW}/export${qs(f)}`,
-  get: (id: number) => http<PaymentRequestDetail>(`${AW}/requests/${id}`),
+  // The sheet lists every company; `company` (a row's company_key) sends a row
+  // action to that row's company. Without it the logged-in company is used.
+  get: (id: number, company?: string | null) =>
+    http<PaymentRequestDetail>(`${AW}/requests/${id}${qs({ company_key: company ?? undefined })}`),
   /** Edit one sheet cell. `expected` = the value the user saw (409 if it changed since). */
-  editCell: (id: number, field: string, value: unknown, expected: unknown) =>
-    http<PaymentRequestRow>(`${AW}/requests/${id}`, {
+  editCell: (id: number, field: string, value: unknown, expected: unknown, company?: string | null) =>
+    http<PaymentRequestRow>(`${AW}/requests/${id}${qs({ company_key: company ?? undefined })}`, {
       method: "PATCH", body: JSON.stringify({ field, value, expected }),
     }),
-  upload: (id: number, kind: PaymentDocKind, file: File) => {
+  upload: (id: number, kind: PaymentDocKind, file: File, company?: string | null) => {
     const body = new FormData();
     body.append("doc_kind", kind);
     body.append("file", file);
-    return http<{ id: number; filename: string }>(`${AW}/requests/${id}/attachments`, { method: "POST", body });
+    return http<{ id: number; filename: string }>(
+      `${AW}/requests/${id}/attachments${qs({ company_key: company ?? undefined })}`, { method: "POST", body },
+    );
   },
-  downloadUrl: (id: number, attId: number) => `${AW}/requests/${id}/attachments/${attId}/download`,
+  downloadUrl: (id: number, attId: number, company?: string | null) =>
+    `${AW}/requests/${id}/attachments/${attId}/download${qs({ company_key: company ?? undefined })}`,
 };
 
 /** Public PO acknowledgement (signed mail link, no login). Sent WITHOUT the

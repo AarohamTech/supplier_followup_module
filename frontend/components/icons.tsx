@@ -604,6 +604,8 @@ export const SlidersHorizontal = make(
   </>,
 );
 export const ListFilter = make("ListFilter", <path d="M4 7h16M7 12h10M10 17h4" />);
+export const Maximize2 = make("Maximize2", <path d="M14 4.5h5.5V10M19.5 4.5 13.5 10.5M10 19.5H4.5V14M4.5 19.5l6-6" />);
+export const Minimize2 = make("Minimize2", <path d="M19.5 4.5 14 10M14 5.5V10h4.5M4.5 19.5 10 14M10 18.5V14H5.5" />);
 export const KeyRound = make(
   "KeyRound",
   <>
