@@ -69,6 +69,25 @@ class CreateRequestTests(unittest.TestCase):
             self.assertEqual(req.line_ids, [a1.id, a2.id, b1.id])
             self.assertEqual(req.send_status, "FAILED")
 
+    def test_not_generated_po_line_is_sent_as_indent(self):
+        # PO not generated yet: no PO keys, placeholder TrnNo "0". Still cancellable.
+        with _temp_db() as db:
+            ng = ProcurementRecord(
+                crm_no="NG1", material_name="INSERT TQC", supplier_po_no="007031",
+                owner_emp_code="E1", po_status="NOT GENERATED", ref_trn_no="1190007031",
+                cust_material_code=1010000009, crm_raw={"TrnNo": 0},
+            )
+            db.add(ng)
+            db.commit()
+            self.assertIsNone(pcs.why_not_cancellable(ng))
+            res = pcs.create_cancel_request(db, line_ids=[ng.id], created_by="E1", remark="not required")
+            self.assertEqual(_status(db), {"NG1": "PENDING"})
+            (ln,) = pcs.preview_erp_payload(db, res["request_id"])["Lines"]
+            self.assertEqual(ln["CancelLevel"], "INDENT")
+            self.assertEqual((ln["RefTrnNo"], ln["CustMaterialCode"]), ("1190007031", 1010000009))
+            self.assertIsNone(ln["PoRefTrnNo"])
+            self.assertIsNone(ln["PoMaterialCode"])
+
     def test_erp_payload_preview_sends_nothing(self):
         with _temp_db() as db:
             a1 = _po(db, crm="A1", po="PO1")

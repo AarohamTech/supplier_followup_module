@@ -47,7 +47,7 @@ const items = [
   { href: "/eportal/shipments", label: "My Shipments", icon: Truck },
   { href: "/eportal/mails", label: "My Customer Mails", icon: Inbox },
   { href: "/eportal/workload", label: "My Workload", icon: PieChart },
-  { href: "/eportal/payment-requests", label: "Payment Requests", icon: FileText },
+  { href: "/eportal/payment-requests", label: "Advance Payment Sheet", icon: FileText },
 ];
 
 function isActive(path: string, href: string) {

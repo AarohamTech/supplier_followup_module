@@ -1680,6 +1680,8 @@ export interface PoCancelRequestRow {
   customer_name?: string | null;
   cancellation_status: string;
   cancel_requested_by?: string | null;
+  /** Who raised it, by name (the line stores only the emp code / email). */
+  cancel_requested_by_name?: string | null;
   cancel_requested_at?: string | null;
   cancel_remark?: string | null;
   cancel_request_id?: string | null;
@@ -2173,6 +2175,7 @@ export interface PaymentRequestRow {
   customer_name: string | null;
   customer_po_no: string | null;
   sale_bill_no: string | null;
+  customer_contact_person: string | null;
   supplier_po_no: string | null;
   po_no: string | null;
   supplier_gst_number: string | null;
@@ -2221,6 +2224,7 @@ export interface PaymentRequestInput {
   customer_name?: string | null;
   customer_po_no?: string | null;
   sale_bill_no?: string | null;
+  customer_contact_person?: string | null;
   request_remarks?: string | null;
 }
 

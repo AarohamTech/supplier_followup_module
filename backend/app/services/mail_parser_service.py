@@ -30,6 +30,8 @@ _FALLBACK_PATTERNS: dict[str, list[str]] = {
     "supplier_po_no": [
         r"\bPO\s*(?:No\.?|Number)\s*[:#-]?\s*([A-Z0-9][A-Z0-9\-\/]{3,})",
         r"\bPO\s*[:#-]\s*([A-Z0-9\-\/]*\d[A-Z0-9\-\/]{2,})",
+        # "Re: PO 2627-003893" — the subject of every reply sent from the Hub.
+        r"\bPO\s+([A-Z0-9]*\d[A-Z0-9\-\/]{3,})",
     ],
     "status": [
         r"\b(dispatched|shipped|ready|delayed|hold|on\s+hold|cancelled|in\s+production|partial)\b",
@@ -81,21 +83,17 @@ def _apply_rule(rx: re.Pattern[str], subject: str, body: str, source: str) -> st
     return None
 
 
-def _primary_reply_section(body: str) -> str:
-    if not body:
-        return ""
+def primary_reply_section(body: str | None) -> str:
+    """What the sender wrote in THIS mail: the body above the quoted history
+    ("On … wrote:", "> …", "From: …", "-----Original Message-----", Outlook's
+    "____" line). The same cut the reply-table parser uses."""
+    from .reply_table_parser import _primary_reply_section as _cut
 
-    lines: list[str] = []
-    for line in body.splitlines():
-        stripped = line.strip()
-        if re.match(r"^On .+ wrote:\s*$", stripped, re.IGNORECASE):
-            break
-        if stripped.startswith(">"):
-            break
-        if stripped in {"-----Original Message-----", "From:"}:
-            break
-        lines.append(line)
-    return "\n".join(lines).strip()
+    return _cut(body or "")
+
+
+# Kept for callers of the old private name.
+_primary_reply_section = primary_reply_section
 
 
 def _coerce_qty(value: str | None) -> float | None:
@@ -157,15 +155,19 @@ def parse_email(
         if match is not None:
             parsed[rule.field_name] = match
 
-    # Fallbacks for fields still missing.
+    # Fallbacks for fields still missing. Every pattern is tried on the subject
+    # before any is tried on the body: a reply's subject names its PO, while the
+    # body may mention other POs ("Re: PO 2627-003893" must not lose to a
+    # "PO No. 2627-003759" further down).
     for field, patterns in _FALLBACK_PATTERNS.items():
         if parsed.get(field) is not None:
             continue
-        for pat in patterns:
-            rx = _compile(pat)
-            if rx is None:
-                continue
-            match = _apply_rule(rx, subject, parsed_body, "subject_or_body")
+        compiled = [rx for rx in (_compile(p) for p in patterns) if rx is not None]
+        for source in ("subject", "body"):
+            match = next(
+                (m for rx in compiled if (m := _apply_rule(rx, subject, parsed_body, source)) is not None),
+                None,
+            )
             if match is not None:
                 parsed[field] = match
                 break

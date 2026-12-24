@@ -113,6 +113,50 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(found[0]["supplier_po_no"], "002616")
 
 
+class CancelRequesterNameTests(unittest.TestCase):
+    """Cancel Requests register: the line stores only the requester's emp code
+    or email — the page needs the person's name."""
+
+    def test_requester_name_resolved(self):
+        from datetime import datetime
+
+        from app.models.po_cancel_request import PoCancelRequest
+
+        with _temp_db() as db:
+            # Same emp code on an employee-portal account and a staff account: staff wins.
+            user_service.create_user(db, email="emp11@x.com", password="secret123",
+                                     full_name="Portal Copy", role="employee", emp_code="1010000011")
+            user_service.create_user(db, email="ravi@x.com", password="secret123",
+                                     full_name="Ravi Patil", role="user", emp_code="1010000011")
+            user_service.create_user(db, email="neha@x.com", password="secret123",
+                                     full_name="Neha Joshi", role="admin")
+            db.add(PoCancelRequest(request_id="HC-CXL-1", created_by="9999", created_by_name="Old Leaver",
+                                   line_ids=[], status="OPEN"))
+            now = datetime(2026, 12, 20, 6, 30)
+
+            def line(crm, by, rid=None):
+                db.add(ProcurementRecord(crm_no=crm, material_name=f"M-{crm}", supplier_po_no="PO1",
+                                         supplier_name="Acme", cancellation_status="PENDING",
+                                         cancel_requested_by=by, cancel_requested_at=now,
+                                         cancel_request_id=rid))
+            line("C1", "1010000011")       # emp code → staff user's name
+            line("C2", "NEHA@x.com")       # email, any case
+            line("C3", "9999", "HC-CXL-1")  # no such user → name saved on the request
+            line("C4", "unknown")          # nothing known → no name, code still shown
+            db.commit()
+
+            by_crm = {
+                db.get(ProcurementRecord, r["procurement_record_id"]).crm_no: r
+                for r in pv.cancel_requests(db)
+            }
+            self.assertEqual(by_crm["C1"]["cancel_requested_by_name"], "Ravi Patil")
+            self.assertEqual(by_crm["C1"]["cancel_requested_by"], "1010000011")
+            self.assertEqual(by_crm["C2"]["cancel_requested_by_name"], "Neha Joshi")
+            self.assertEqual(by_crm["C3"]["cancel_requested_by_name"], "Old Leaver")
+            self.assertIsNone(by_crm["C4"]["cancel_requested_by_name"])
+            self.assertEqual(by_crm["C4"]["cancel_requested_by"], "unknown")
+
+
 class RouterRbacTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine(

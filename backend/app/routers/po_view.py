@@ -103,7 +103,7 @@ def cancel_requests_export(db: Session = Depends(get_db)):
     ws.title = "Cancel Requests"
     headers = [
         "PO No", "PO Ref", "Supplier", "Material", "Qty", "UOM", "Customer",
-        "Status", "Requested By", "Requested At", "Reason", "Request ID",
+        "Status", "Requested By", "Requester Code", "Requested At", "Reason", "Request ID",
         "ERP Decision By", "ERP Decision At", "ERP Remark", "Closed",
     ]
     ws.append(headers)
@@ -114,7 +114,8 @@ def cancel_requests_export(db: Session = Depends(get_db)):
         ws.append([
             r["supplier_po_no"], r["po_short_ref"], r["supplier_name"],
             r["material_name"], r["qty"], r["uom"], r["customer_name"],
-            r["cancellation_status"], r["cancel_requested_by"],
+            r["cancellation_status"],
+            r["cancel_requested_by_name"] or r["cancel_requested_by"], r["cancel_requested_by"],
             at.strftime("%Y-%m-%d %H:%M") if isinstance(at, datetime) else at,
             r["cancel_remark"], r["cancel_request_id"], r["cancel_decided_by"],
             r["cancel_decided_at"].strftime("%Y-%m-%d %H:%M") if isinstance(r["cancel_decided_at"], datetime) else r["cancel_decided_at"],

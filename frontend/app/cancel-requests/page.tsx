@@ -87,7 +87,7 @@ export default function CancelRequestsPage() {
     return rows.filter((r) => {
       if (status && (r.cancellation_status || "").toUpperCase() !== status) return false;
       if (!q) return true;
-      return `${r.supplier_po_no ?? ""} ${r.po_short_ref ?? ""} ${r.supplier_name ?? ""} ${r.material_name} ${r.customer_name ?? ""} ${r.cancel_requested_by ?? ""} ${r.cancel_request_id ?? ""}`
+      return `${r.supplier_po_no ?? ""} ${r.po_short_ref ?? ""} ${r.supplier_name ?? ""} ${r.material_name} ${r.customer_name ?? ""} ${r.cancel_requested_by ?? ""} ${r.cancel_requested_by_name ?? ""} ${r.cancel_request_id ?? ""}`
         .toLowerCase()
         .includes(q);
     });
@@ -216,7 +216,14 @@ export default function CancelRequestsPage() {
                       <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-inset ring-amber-100">Pending</span>
                     )}
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{r.cancel_requested_by || "—"}</td>
+                  <td className="max-w-[180px] px-3 py-2">
+                    <div className="truncate font-medium text-brand-dark" title={r.cancel_requested_by_name || undefined}>
+                      {r.cancel_requested_by_name || r.cancel_requested_by || "—"}
+                    </div>
+                    {r.cancel_requested_by_name && r.cancel_requested_by && (
+                      <div className="text-[10px] text-brand-muted">{r.cancel_requested_by}</div>
+                    )}
+                  </td>
                   <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(r.cancel_requested_at)}</td>
                   <td className="max-w-[240px] px-3 py-2">
                     <div className="truncate" title={r.cancel_remark || undefined}>{r.cancel_remark || "—"}</div>

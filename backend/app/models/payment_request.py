@@ -3,7 +3,7 @@
 A requester (staff user, or an employee-portal login for their own POs) raises
 a payment request and submits it. The Account Department then works it the way
 it worked its Google Sheet: every row is a request, and any account user edits
-the account columns (GST STATUS / Remark, SUNIL STATUS / Remark, PAYMENT STATUS,
+the account columns (GST STATUS / Remark, ACCOUNT STATUS / Remark, PAYMENT STATUS,
 CUST BILL STATUS) straight in the grid. Every cell change is logged.
 
 Two per-company tables:
@@ -64,6 +64,7 @@ class PaymentRequest(Base):
     customer_name: Mapped[str | None] = mapped_column(String(255), index=True)
     customer_po_no: Mapped[str | None] = mapped_column(String(64), index=True)
     sale_bill_no: Mapped[str | None] = mapped_column(String(64), index=True)
+    customer_contact_person: Mapped[str | None] = mapped_column(String(255))
     request_remarks: Mapped[str | None] = mapped_column(Text)
     # Optional link to the supplier PO the request was raised from (prefills
     # the form; shown with the PO / PI attachment). Not a sheet column.

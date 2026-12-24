@@ -77,7 +77,7 @@ const groups: { label: string; items: NavItem[] }[] = [
   {
     label: "Accounts",
     items: [
-      { href: "/payment-requests", label: "Payment Requests", icon: FileText, minRole: "user" },
+      { href: "/payment-requests", label: "Advance Payment Sheet", icon: FileText, minRole: "user" },
       { href: "/account-workload", label: "Account Workload", icon: ClipboardCheck, accounts: true },
     ],
   },

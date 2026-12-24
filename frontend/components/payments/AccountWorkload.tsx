@@ -52,14 +52,15 @@ const COLS: Col[] = [
   { field: "material_description", label: "MATERIAL DESCRIPTION", kind: "longtext", width: 260 },
   { field: "delivery_days", label: "DELIVERY TIME (DAYS ONLY)", kind: "days", width: 120 },
   { field: "requested_by_name", label: "HARIOM PERSON", kind: "readonly", width: 150 },
+  { field: "customer_contact_person", label: "CUSTOMER CONTACT PERSON", kind: "text", width: 170 },
   { field: "customer_name", label: "CUSTOMER NAME", kind: "text", width: 180, sort: "customer" },
   { field: "customer_po_no", label: "CUSTOMER PO NUMBER", kind: "text", width: 150 },
   { field: "sale_bill_no", label: "SALE BILL NUMBER", kind: "text", width: 140 },
   { field: "cust_bill_status", label: "CUST BILL STATUS", kind: "text", width: 170, account: true },
   { field: "gst_status", label: "GST STATUS", kind: "choice", width: 140, account: true },
   { field: "gst_remarks", label: "GST Remark", kind: "longtext", width: 210, account: true },
-  { field: "sunil_status", label: "SUNIL STATUS", kind: "choice", width: 150, account: true },
-  { field: "sunil_remarks", label: "SUNIL Remark", kind: "longtext", width: 210, account: true },
+  { field: "sunil_status", label: "ACCOUNT STATUS", kind: "choice", width: 150, account: true },
+  { field: "sunil_remarks", label: "ACCOUNT Remark", kind: "longtext", width: 210, account: true },
   { field: "payment_status", label: "PAYMENT STATUS", kind: "choice", width: 130, account: true },
   { field: "attachments", label: "PO / PI Attachment", kind: "files", width: 200 },
 ];
@@ -84,7 +85,7 @@ const TEXTS: { key: FilterKey; label: string }[] = [
 ];
 const CHOICE_FILTERS: { key: SheetChoiceField; label: string }[] = [
   { key: "gst_status", label: "GST STATUS" },
-  { key: "sunil_status", label: "SUNIL STATUS" },
+  { key: "sunil_status", label: "ACCOUNT STATUS" },
   { key: "payment_status", label: "PAYMENT STATUS" },
 ];
 
@@ -302,13 +303,13 @@ export default function AccountWorkload() {
         })}
       </div>
 
-      {/* ── GST / SUNIL STATUS breakdown (click to filter) ── */}
+      {/* ── GST / ACCOUNT STATUS breakdown (click to filter) ── */}
       {summary && (
         <div className="grid gap-3 lg:grid-cols-2">
           {(["gst_status", "sunil_status"] as const).map((field) => (
             <div key={field} className="card px-4 py-3">
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-brand-muted">
-                {t(field === "gst_status" ? "GST STATUS" : "SUNIL STATUS")}
+                {t(field === "gst_status" ? "GST STATUS" : "ACCOUNT STATUS")}
               </div>
               <div className="flex flex-wrap gap-2">
                 {(summary[field] ?? []).map((b) => {
@@ -473,7 +474,7 @@ export default function AccountWorkload() {
               <thead className="bg-subtle/60">
                 <tr className="table-header text-left">
                   <th className="px-3 py-2">{t("Account Employee")}</th>
-                  {["Requests Handled", "GST STATUS updates", "SUNIL STATUS updates", "PAYMENT STATUS updates", "Marked DONE", "Total edits"].map((h) => (
+                  {["Requests Handled", "GST STATUS updates", "ACCOUNT STATUS updates", "PAYMENT STATUS updates", "Marked DONE", "Total edits"].map((h) => (
                     <th key={h} className="px-3 py-2 text-right">{t(h)}</th>
                   ))}
                   <th className="px-3 py-2">{t("Last Activity")}</th>

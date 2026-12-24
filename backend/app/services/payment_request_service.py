@@ -6,8 +6,8 @@ user edits cells in place.
 
 Requester side (staff user, or employee-portal login for their own POs):
     create (DRAFT) → edit → submit → a row appears on the Account sheet.
-    If Accounts sets SUNIL STATUS = Wrong Details, the requester may correct
-    the request and resubmit it (which clears SUNIL STATUS for a fresh look).
+    If Accounts sets ACCOUNT STATUS = Wrong Details, the requester may correct
+    the request and resubmit it (which clears ACCOUNT STATUS for a fresh look).
 
 Account side (role `account`, or admin): edit sheet cells, one at a time.
 
@@ -73,6 +73,7 @@ CELL_FIELDS: dict[str, tuple[str, int]] = {
     "customer_name": ("text", 255),
     "customer_po_no": ("text", 64),
     "sale_bill_no": ("text", 64),
+    "customer_contact_person": ("text", 255),
     "cust_bill_status": ("text", 255),
     "gst_status": ("choice", 0),
     "gst_remarks": ("text", 4000),
@@ -380,7 +381,7 @@ def _supplier_id(db: Session, name: Optional[str]) -> Optional[int]:
 
 # ── Requester actions ─────────────────────────────────────────────────────────
 REQUESTER_TEXT = {
-    "customer_name": 255, "customer_po_no": 64, "sale_bill_no": 64,
+    "customer_name": 255, "customer_po_no": 64, "sale_bill_no": 64, "customer_contact_person": 255,
     "material_description": 4000, "request_remarks": 4000,
 }
 
@@ -428,13 +429,46 @@ def _apply_requester_fields(db: Session, user: User, r: PaymentRequest, data: di
     r.supplier_id = _supplier_id(db, r.supplier_name)
 
 
-def _check_ready_to_submit(r: PaymentRequest) -> None:
+# The Advance Payment form's required questions, in the form's order.
+REQUIRED_TO_SUBMIT: tuple[tuple[str, str], ...] = (
+    ("material_description", "the material description"),
+    ("delivery_days", "the delivery time (days)"),
+    ("customer_contact_person", "the customer contact person"),
+    ("customer_name", "the customer name"),
+    ("customer_po_no", "the customer PO number"),
+    ("sale_bill_no", "the sale bill number"),
+)
+
+# PO / PI attachments: at most 5 files of at most 10 MB each, documents only.
+MAX_DOCS = 5
+MAX_DOC_MB = 10
+DOC_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png", ".doc", ".docx", ".xls", ".xlsx")
+
+
+def _check_ready_to_submit(db: Session, r: PaymentRequest) -> None:
+    from . import attachment_service
+
     if not r.supplier_name:
         raise PaymentRequestError("Enter the supplier name before submitting.")
     if r.requested_amount is None or _dec(r.requested_amount) <= 0:
         raise PaymentRequestError("Enter the amount before submitting.")
-    if not r.material_description:
-        raise PaymentRequestError("Enter the material description before submitting.")
+    for field, what in REQUIRED_TO_SUBMIT:
+        value = getattr(r, field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise PaymentRequestError(f"Enter {what} before submitting.")
+    # The PO / PI is required wherever file storage is set up (it can't be
+    # uploaded at all without it).
+    if attachment_service.storage_enabled() and not _doc_count(db, r.id):
+        raise PaymentRequestError("Attach the PO / PI document before submitting.")
+
+
+def _doc_count(db: Session, request_id: Optional[int]) -> int:
+    if request_id is None:
+        return 0
+    return db.scalar(
+        select(func.count()).select_from(MessageAttachment)
+        .where(MessageAttachment.payment_request_id == request_id)
+    ) or 0
 
 
 def _check_duplicate(db: Session, r: PaymentRequest) -> None:
@@ -505,7 +539,7 @@ def update_own(db: Session, user: User, request_id: int, data: dict[str, Any], v
 
 def _submit(db: Session, user: User, r: PaymentRequest) -> bool:
     """Shared by create(submit=True) and submit(). Returns True for a resubmission."""
-    _check_ready_to_submit(r)
+    _check_ready_to_submit(db, r)
     _check_duplicate(db, r)
     if r.stage == "DRAFT":
         r.stage = "SUBMITTED"
@@ -513,7 +547,7 @@ def _submit(db: Session, user: User, r: PaymentRequest) -> bool:
         _event(db, r, user, "SUBMITTED", field="stage", from_status="DRAFT", to_status="SUBMITTED",
                amount=_dec(r.requested_amount))
         return False
-    # Corrected after "Wrong Details": clear SUNIL STATUS so Accounts looks again.
+    # Corrected after "Wrong Details": clear ACCOUNT STATUS so Accounts looks again.
     _event(db, r, user, "RESUBMITTED", field="sunil_status", from_status=r.sunil_status, to_status=None,
            amount=_dec(r.requested_amount))
     r.sunil_status = None
@@ -649,7 +683,7 @@ def update_cell(db: Session, user: User, request_id: int, field: str, value: Any
            amount=_dec(new) if field == "requested_amount" else None)
     _commit(db)
     if field in NOTIFY_REQUESTER and new is not None and r.requested_by_user_id != user.id:
-        col = "SUNIL STATUS" if field == "sunil_status" else "PAYMENT STATUS"
+        col = "ACCOUNT STATUS" if field == "sunil_status" else "PAYMENT STATUS"
         remark = r.sunil_remarks if field == "sunil_status" else None
         _notify(
             db, [r.requested_by_user_id],
@@ -683,6 +717,13 @@ def add_attachment(db: Session, user: User, r: PaymentRequest, *, kind: str, dat
     kind = (kind or "PO").upper()
     if kind not in DOC_KINDS:
         raise PaymentRequestError("Attach the PO / PI document.")
+    name = (filename or "").strip().lower()
+    if not name.endswith(DOC_EXTENSIONS):
+        raise PaymentRequestError("Only PDF, JPG, PNG, Word or Excel files can be attached.")
+    if len(data or b"") > MAX_DOC_MB * 1024 * 1024:
+        raise PaymentRequestError(f"File too large (max {MAX_DOC_MB} MB).")
+    if _doc_count(db, r.id) >= MAX_DOCS:
+        raise PaymentRequestError(f"At most {MAX_DOCS} files can be attached.")
     att = attachment_service.save_upload(
         db, data=data, filename=filename, content_type=content_type,
         uploaded_by_kind=_actor_kind(user), uploaded_by_id=user.id, uploaded_by_label=_actor(user),
@@ -960,6 +1001,7 @@ def row_out(r: PaymentRequest, attachments: Optional[list[MessageAttachment]] = 
         "customer_name": r.customer_name,
         "customer_po_no": r.customer_po_no,
         "sale_bill_no": r.sale_bill_no,
+        "customer_contact_person": r.customer_contact_person,
         "supplier_po_no": r.supplier_po_no,
         "po_no": r.po_no,
         "supplier_gst_number": r.supplier_gst_number,
@@ -1006,12 +1048,12 @@ def detail_out(db: Session, r: PaymentRequest, user: User, *, as_account: bool) 
 
 
 # ── Excel export ──────────────────────────────────────────────────────────────
-# The sheet's own columns, in its order (Email Address and Customer Contact
-# Person are deliberately left out), then the app's extra reference columns.
+# The sheet's own columns, in its order (Email Address is left out), then the
+# app's extra reference columns.
 EXPORT_HEADERS = [
     "Timestamp", "COMPANY NAME", "SUPPLIER NAME", "AMOUNT", "MATERIAL DESCRIPTION",
-    "DELIVERY TIME (DAYS ONLY)", "HARIOM PERSON", "CUSTOMER NAME", "CUSTOMER PO NUMBER", "SALE BILL NUMBER",
-    "CUST BILL STATUS", "GST STATUS", "GST Remark", "SUNIL STATUS", "SUNIL Remark", "PAYMENT STATUS",
+    "DELIVERY TIME (DAYS ONLY)", "HARIOM PERSON", "CUSTOMER CONTACT PERSON", "CUSTOMER NAME", "CUSTOMER PO NUMBER", "SALE BILL NUMBER",
+    "CUST BILL STATUS", "GST STATUS", "GST Remark", "ACCOUNT STATUS", "ACCOUNT Remark", "PAYMENT STATUS",
     "PO / PI Attachment",
     "Request ID", "Supplier PO", "Supplier GST Number", "Requester Remarks", "Last Edited By", "Last Updated",
 ]
@@ -1050,7 +1092,7 @@ def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
     wb.remove(wb.active)
     sheet(wb, "Advance Payment Sheet", EXPORT_HEADERS, [[
         r.submitted_at, r.company_name, r.supplier_name, r.requested_amount, r.material_description,
-        r.delivery_days, r.requested_by_name, r.customer_name, r.customer_po_no, r.sale_bill_no,
+        r.delivery_days, r.requested_by_name, r.customer_contact_person, r.customer_name, r.customer_po_no, r.sale_bill_no,
         r.cust_bill_status, label("gst_status", r.gst_status), r.gst_remarks,
         label("sunil_status", r.sunil_status), r.sunil_remarks, label("payment_status", r.payment_status),
         ", ".join(a.filename for a in atts.get(r.id, [])) or None,
@@ -1058,7 +1100,7 @@ def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
         r.request_remarks, r.last_edited_by, r.updated_at,
     ] for r in rows])
 
-    sheet(wb, "Employee Activity", ["Account Employee", "Requests Handled", "GST Updates", "SUNIL Status Updates",
+    sheet(wb, "Employee Activity", ["Account Employee", "Requests Handled", "GST Updates", "ACCOUNT Status Updates",
                                     "Payment Status Updates", "Payments Marked DONE", "Total Edits",
                                     "Last Activity"],
           [[w["name"], w["requests_handled"], w["gst_updates"], w["sunil_updates"], w["payment_updates"],

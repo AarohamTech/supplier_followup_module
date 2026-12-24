@@ -2,7 +2,7 @@
 to end through the API.
 
 Covers submit → the row on the sheet → account users editing cells (GST /
-SUNIL / PAYMENT STATUS, remarks, CUST BILL STATUS) → the requester seeing it,
+ACCOUNT / PAYMENT STATUS, remarks, CUST BILL STATUS) → the requester seeing it,
 Wrong Details → correct → resubmit, duplicate submissions, two people editing
 the same cell, the employee-portal requester scope, the summary / employee
 activity / Excel export, and who may (not) reach each surface.
@@ -24,6 +24,16 @@ from app.models import PaymentRequestEvent, ProcurementRecord, SupplierAssignmen
 from app.services import company_service, user_service  # noqa: E402
 
 GST = "27ABCDE1234F1Z5"
+# The Advance Payment form's other required answers.
+REQUIRED = {"material_description": "Advance for castings", "delivery_days": 7,
+            "customer_contact_person": "Mr. Patil", "customer_name": "GAMMA"}
+_seq = iter(range(1, 10_000))
+
+
+def _required(**over):
+    """Required answers with a fresh customer PO / sale bill (no accidental duplicate)."""
+    n = next(_seq)
+    return {**REQUIRED, "customer_po_no": f"CPO-T{n}", "sale_bill_no": f"SB-T{n}", **over}
 
 
 class PaymentRequestTests(unittest.TestCase):
@@ -88,7 +98,7 @@ class PaymentRequestTests(unittest.TestCase):
 
     def _create(self, h=None, base="/api/payment-requests", **over):
         body = {"supplier_po_no": "101", "supplier_name": "SHIVAM ENGINEERS", "supplier_gst_number": GST,
-                "requested_amount": 10000, "submit": True, **over}
+                "requested_amount": 10000, "submit": True, **_required(**over)}
         r = self.client.post(base, json=body, headers=h or self.user_h)
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
@@ -142,7 +152,8 @@ class PaymentRequestTests(unittest.TestCase):
 
     # ── the sheet, end to end ──
     def test_sheet_flow_requester_to_payment_done(self):
-        pr = self._create(customer_po_no="CPO-77", sale_bill_no="SB-12", delivery_days=5)
+        pr = self._create(customer_po_no="CPO-77", sale_bill_no="SB-12", delivery_days=5,
+                          customer_name=None, material_description=None)  # left for the PO to fill
         self.assertEqual(pr["stage"], "SUBMITTED")
         self.assertTrue(pr["request_no"].startswith("PR-"))
         # Stored UTC, sent marked as UTC so browsers show local time.
@@ -211,14 +222,14 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual(wb.sheetnames, ["Advance Payment Sheet", "Employee Activity", "Audit History"])
         ws = wb["Advance Payment Sheet"]
         header = [c.value for c in ws[1]]
-        self.assertEqual(header[:17], [
+        self.assertEqual(header[:18], [
             "Timestamp", "COMPANY NAME", "SUPPLIER NAME", "AMOUNT", "MATERIAL DESCRIPTION",
-            "DELIVERY TIME (DAYS ONLY)", "HARIOM PERSON", "CUSTOMER NAME", "CUSTOMER PO NUMBER",
-            "SALE BILL NUMBER", "CUST BILL STATUS", "GST STATUS", "GST Remark", "SUNIL STATUS", "SUNIL Remark",
+            "DELIVERY TIME (DAYS ONLY)", "HARIOM PERSON", "CUSTOMER CONTACT PERSON", "CUSTOMER NAME", "CUSTOMER PO NUMBER",
+            "SALE BILL NUMBER", "CUST BILL STATUS", "GST STATUS", "GST Remark", "ACCOUNT STATUS", "ACCOUNT Remark",
             "PAYMENT STATUS", "PO / PI Attachment"])
         self.assertNotIn("Email Address", header)
         row = {h: c.value for h, c in zip(header, ws[2])}
-        self.assertEqual((row["SUPPLIER NAME"], row["AMOUNT"], row["GST STATUS"], row["SUNIL STATUS"],
+        self.assertEqual((row["SUPPLIER NAME"], row["AMOUNT"], row["GST STATUS"], row["ACCOUNT STATUS"],
                           row["PAYMENT STATUS"], row["CUSTOMER PO NUMBER"], row["HARIOM PERSON"]),
                          ("SHIVAM ENGINEERS", 10000, "GST OK", "Make Payment", "DONE", "CPO-77", "Buyer One"))
         self.assertEqual(wb["Audit History"].cell(row=1, column=4).value, "Column")
@@ -230,7 +241,7 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual((pr["supplier_name"], pr["supplier_po_no"], pr["customer_name"]),
                          ("NEW VENDOR", None, "GAMMA"))
         r = self.client.post("/api/payment-requests", headers=self.user_h, json={
-            "requested_amount": 10, "material_description": "x", "submit": True})
+            "requested_amount": 10, "submit": True, **_required()})
         self.assertEqual(r.status_code, 400)  # no supplier
         r = self.client.post("/api/payment-requests", headers=self.user_h, json={
             "supplier_name": "NEW VENDOR", "requested_amount": 10, "submit": True})
@@ -258,7 +269,7 @@ class PaymentRequestTests(unittest.TestCase):
     def test_two_people_editing_the_same_cell(self):
         pr = self._create()
         rid = pr["id"]
-        # Both saw a blank SUNIL STATUS; the first one wins.
+        # Both saw a blank ACCOUNT STATUS; the first one wins.
         self._cell(rid, "sunil_status", "SVP_APPROVAL", expected=None)
         r = self._cell(rid, "sunil_status", "MAKE_PAYMENT", expected=None, h=self.acc2_h, expect=409)
         self.assertIn("Accounts One", r["detail"])
@@ -307,8 +318,8 @@ class PaymentRequestTests(unittest.TestCase):
     def test_duplicate_submission_is_refused(self):
         self._create(customer_po_no="CPO-1")
         r = self.client.post("/api/payment-requests", headers=self.user_h, json={
-            "supplier_po_no": "101", "supplier_name": "SHIVAM ENGINEERS", "customer_po_no": "CPO-1",
-            "requested_amount": 10000, "submit": True})
+            "supplier_po_no": "101", "supplier_name": "SHIVAM ENGINEERS", "requested_amount": 10000,
+            "submit": True, **_required(customer_po_no="CPO-1")})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertIn("already exists", r.json()["detail"])
         # A draft is fine (not submitted); a different amount is a different bill.
@@ -319,7 +330,7 @@ class PaymentRequestTests(unittest.TestCase):
         opts = self.client.get("/api/eportal/payment-requests/po-options", headers=self.emp_h).json()
         self.assertEqual({o["supplier_po_no"] for o in opts}, {"101"})  # own PO only
         r = self.client.post("/api/eportal/payment-requests", headers=self.emp_h, json={
-            "supplier_po_no": "202", "requested_amount": 100, "submit": True})
+            "supplier_po_no": "202", "requested_amount": 100, "submit": True, **_required()})
         self.assertEqual(r.status_code, 400)  # someone else's PO
         mine = self._create(h=self.emp_h, base="/api/eportal/payment-requests")
         self.assertEqual(mine["requested_by_kind"], "employee")
@@ -366,6 +377,80 @@ class PaymentRequestTests(unittest.TestCase):
         self._cell(a["id"], "cust_bill_status", "Payment Received", expected=None)
         tok2 = self.client.get("/api/account-workload/changes", headers=self.acc1_h).json()["token"]
         self.assertNotEqual(tok1, tok2)
+
+    # ── the Advance Payment form: required answers + PO / PI files ──
+    def test_every_required_answer_is_needed_to_submit(self):
+        for field in ("material_description", "delivery_days", "customer_contact_person",
+                      "customer_name", "customer_po_no", "sale_bill_no"):
+            r = self.client.post("/api/payment-requests", headers=self.user_h, json={
+                "supplier_name": "NEW VENDOR", "requested_amount": 10, "submit": True,
+                **_required(**{field: None})})
+            self.assertEqual(r.status_code, 400, field)
+            self.assertIn("before submitting", r.json()["detail"])
+        # Missing answers are fine on a draft; the contact person reaches the sheet.
+        draft = self._create(submit=False, customer_contact_person=None)
+        self.assertEqual(draft["stage"], "DRAFT")
+        pr = self._create(customer_contact_person="Mr. Kulkarni")
+        row = self.client.get(f"/api/account-workload/requests/{pr['id']}", headers=self.acc1_h).json()
+        self.assertEqual(row["customer_contact_person"], "Mr. Kulkarni")
+
+    def test_po_pi_files_rules(self):
+        from unittest.mock import patch
+
+        from app.core.config import settings
+        from app.services import attachment_service
+
+        class _FakeS3:
+            def __init__(self):
+                self.objects = {}
+
+            def put_object(self, Bucket, Key, Body, ContentType=None):  # noqa: N803
+                self.objects[Key] = bytes(Body)
+
+            def get_object(self, Bucket, Key):  # noqa: N803
+                return {"Body": io.BytesIO(self.objects[Key])}
+
+        fake = _FakeS3()
+        with patch.object(attachment_service, "_client", return_value=fake), \
+             patch.object(settings, "S3_BUCKET", "test-bucket"), \
+             patch.object(settings, "S3_ACCESS_KEY_ID", "k"), \
+             patch.object(settings, "S3_SECRET_ACCESS_KEY", "s"):
+            draft = self._create(submit=False)
+            rid = draft["id"]
+
+            def up(name, data=b"%PDF-1.4 x", h=None, base="/api/payment-requests"):
+                return self.client.post(f"{base}/{rid}/attachments", headers=h or self.user_h,
+                                        data={"doc_kind": "PO"}, files={"file": (name, data)})
+
+            # No file yet: submitting is refused.
+            r = self.client.post(f"/api/payment-requests/{rid}/submit", headers=self.user_h,
+                                 json={"version": draft["version"]})
+            self.assertEqual(r.status_code, 400, r.text)
+            self.assertIn("PO / PI", r.json()["detail"])
+            # Wrong type and too big are refused.
+            self.assertEqual(up("virus.exe").status_code, 400)
+            self.assertEqual(up("big.pdf", b"x" * (10 * 1024 * 1024 + 1)).status_code, 400)
+            # Up to 5 documents, any of the allowed formats.
+            for name in ("po.pdf", "pi.JPG", "scan.png", "quote.docx", "rates.xlsx"):
+                self.assertEqual(up(name).status_code, 201, name)
+            r = up("sixth.pdf")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("At most 5", r.json()["detail"])
+            # Now it submits, and an account user sees and downloads the files.
+            cur = self.client.get(f"/api/payment-requests/{rid}", headers=self.user_h).json()
+            r = self.client.post(f"/api/payment-requests/{rid}/submit", headers=self.user_h,
+                                 json={"version": cur["version"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            row = self.client.get(f"/api/account-workload/requests/{rid}", headers=self.acc1_h).json()
+            self.assertEqual(len(row["attachments"]), 5)
+            att = row["attachments"][0]["id"]
+            dl = self.client.get(f"/api/account-workload/requests/{rid}/attachments/{att}/download",
+                                 headers=self.acc1_h)
+            self.assertEqual(dl.status_code, 200)
+            self.assertEqual(dl.content, b"%PDF-1.4 x")
+            # A normal user can't reach the Account copy of the files.
+            self.assertEqual(self.client.get(f"/api/account-workload/requests/{rid}/attachments/{att}/download",
+                                             headers=self.user_h).status_code, 403)
 
 
 if __name__ == "__main__":

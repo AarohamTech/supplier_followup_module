@@ -73,7 +73,7 @@ export default function AccountCharts({ s }: { s: AccountWorkloadSummary }) {
     .map((e) => ({
       name: e.name.length > 14 ? `${e.name.slice(0, 13)}…` : e.name,
       [t("GST STATUS")]: e.gst_updates,
-      [t("SUNIL STATUS")]: e.sunil_updates,
+      [t("ACCOUNT STATUS")]: e.sunil_updates,
       [t("PAYMENT STATUS")]: e.payment_updates,
       [t("Other cells")]: e.edits - e.gst_updates - e.sunil_updates - e.payment_updates,
     }));
@@ -117,7 +117,7 @@ export default function AccountCharts({ s }: { s: AccountWorkloadSummary }) {
 
       <ChartCard title="GST STATUS" empty={none}>{countBars(gst)}</ChartCard>
 
-      <ChartCard title="SUNIL STATUS" empty={none}>{countBars(sunil, true)}</ChartCard>
+      <ChartCard title="ACCOUNT STATUS" empty={none}>{countBars(sunil, true)}</ChartCard>
 
       <ChartCard title="Daily Payment Requests" empty={!hasDaily}>
         <ResponsiveContainer>
@@ -151,7 +151,7 @@ export default function AccountCharts({ s }: { s: AccountWorkloadSummary }) {
             <Tooltip cursor={{ fill: c.cursor }} />
             <Legend wrapperStyle={{ fontSize: 10 }} />
             <Bar dataKey={t("GST STATUS")} stackId="a" fill={HEX.amber} />
-            <Bar dataKey={t("SUNIL STATUS")} stackId="a" fill={HEX.violet} />
+            <Bar dataKey={t("ACCOUNT STATUS")} stackId="a" fill={HEX.violet} />
             <Bar dataKey={t("PAYMENT STATUS")} stackId="a" fill={HEX.green} />
             <Bar dataKey={t("Other cells")} stackId="a" fill={HEX.blue} radius={[0, 3, 3, 0]} />
           </BarChart>

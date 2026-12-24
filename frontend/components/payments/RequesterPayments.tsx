@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeader from "@/components/layout/PageHeader";
-import { FileText, Loader2, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from "@/components/icons";
+import { FileText, Loader2, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from "@/components/icons";
 import { paymentRequestApi, type PaymentRequesterBase } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -12,9 +12,13 @@ import {
   AccountColumns,
   Drawer,
   History,
+  PO_PI_ACCEPT,
+  PO_PI_MAX_FILES,
+  PO_PI_MAX_MB,
   PoPiFiles,
   RequestInfo,
   Section,
+  poPiFileProblem,
   SheetBadge,
   StageBadge,
   errMsg,
@@ -85,7 +89,7 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
   return (
     <div className="page-stack">
       <PageHeader
-        title={t("Payment Requests")}
+        title={t("Advance Payment Sheet")}
         description={t("Raise advance payment requests and follow them on the Account sheet.")}
         icon={FileText}
         tone="emerald"
@@ -132,7 +136,7 @@ export default function RequesterPayments({ base }: { base: PaymentRequesterBase
                 <th className="px-3 py-2.5">{t("CUSTOMER PO NUMBER")}</th>
                 <th className="px-3 py-2.5">{t("SALE BILL NUMBER")}</th>
                 <th className="px-3 py-2.5">{t("GST STATUS")}</th>
-                <th className="px-3 py-2.5">{t("SUNIL STATUS")}</th>
+                <th className="px-3 py-2.5">{t("ACCOUNT STATUS")}</th>
                 <th className="px-3 py-2.5">{t("PAYMENT STATUS")}</th>
                 <th className="px-3 py-2.5">{t("Last Updated")}</th>
               </tr>
@@ -334,6 +338,10 @@ function RequestForm({ api, initial, onClose, onSaved }: {
   const [customer, setCustomer] = useState(initial?.customer_name ?? "");
   const [customerPo, setCustomerPo] = useState(initial?.customer_po_no ?? "");
   const [saleBill, setSaleBill] = useState(initial?.sale_bill_no ?? "");
+  const [contact, setContact] = useState(initial?.customer_contact_person ?? "");
+  // PO / PI files picked in this form; uploaded when the request is saved.
+  const [files, setFiles] = useState<File[]>([]);
+  const attachedCount = initial?.attachments.length ?? 0;
   const [gst, setGst] = useState(initial?.supplier_gst_number ?? "");
   const [remarks, setRemarks] = useState(initial?.request_remarks ?? "");
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
@@ -376,7 +384,19 @@ function RequestForm({ api, initial, onClose, onSaved }: {
     if (!supplier.trim()) return setErr(t("Enter the supplier name, or pick a PO."));
     if (amount === "" || amountBad) return setErr(t("Enter an amount greater than zero."));
     if (gstBad) return setErr(t("Supplier GST number must be a valid 15-character GSTIN."));
-    if (submit && !material.trim()) return setErr(t("Material description is required to submit."));
+    if (submit) {
+      const missing = [
+        [material, "MATERIAL DESCRIPTION"], [days, "DELIVERY TIME (DAYS ONLY)"],
+        [contact, "CUSTOMER CONTACT PERSON"], [customer, "CUSTOMER NAME"],
+        [customerPo, "CUSTOMER PO NUMBER"], [saleBill, "SALE BILL NUMBER"],
+      ].find(([v]) => !v.trim());
+      if (missing) return setErr(t("{field} is required to submit.", { field: t(missing[1]) }));
+      // The API decides when the PO / PI is required (it needs file storage);
+      // where storage is known to be on, say so before any upload.
+      if (initial?.attachments_enabled && attachedCount + files.length === 0) {
+        return setErr(t("Attach the PO / PI document before submitting."));
+      }
+    }
     const body = {
       ...(initial && !poChanged.current ? {} : { supplier_po_no: po?.supplier_po_no ?? null }),
       supplier_name: supplier.trim(),
@@ -386,18 +406,30 @@ function RequestForm({ api, initial, onClose, onSaved }: {
       customer_name: customer.trim() || null,
       customer_po_no: customerPo.trim() || null,
       sale_bill_no: saleBill.trim() || null,
+      customer_contact_person: contact.trim() || null,
       supplier_gst_number: gstNorm || null,
       request_remarks: remarks.trim() || null,
     };
     setBusy(submit ? "submit" : "draft");
     try {
-      let d: PaymentRequestDetail;
-      if (initial) {
-        d = await api.update(initial.id, { ...body, version: initial.version });
-        if (submit) d = await api.submit(d.id, d.version);
-      } else {
-        d = await api.create({ ...body, submit });
+      // Save first (as a draft when new), upload the picked files, then submit,
+      // so the request reaches Accounts with its PO / PI attached.
+      let d: PaymentRequestDetail = initial
+        ? await api.update(initial.id, { ...body, version: initial.version })
+        : await api.create({ ...body, submit: false });
+      for (let i = 0; i < files.length; i++) {
+        try {
+          await api.upload(d.id, "PO", files[i]);
+        } catch (e) {
+          setFiles(files.slice(i));
+          throw new Error(`${files[i].name}: ${errMsg(e)}`);
+        }
       }
+      if (files.length) {
+        setFiles([]);
+        d = await api.get(d.id);
+      }
+      if (submit) d = await api.submit(d.id, d.version);
       onSaved(d);
     } catch (e) {
       setErr(errMsg(e));
@@ -416,7 +448,7 @@ function RequestForm({ api, initial, onClose, onSaved }: {
       <div className="modal-panel flex max-h-[92vh] w-full max-w-2xl flex-col rounded-xl bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="border-b border-brand-border px-5 py-3.5">
           <div className="text-base font-semibold text-brand-dark">
-            {initial ? (correcting ? t("Correct {no}", { no: initial.request_no }) : t("Edit {no}", { no: initial.request_no })) : t("New Payment Request")}
+            {initial ? (correcting ? t("Correct {no}", { no: initial.request_no }) : t("Edit {no}", { no: initial.request_no })) : t("New Advance Payment Request")}
           </div>
           {correcting && initial?.sunil_remarks && (
             <div className="mt-2 rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-500/15 dark:text-violet-200">
@@ -495,7 +527,7 @@ function RequestForm({ api, initial, onClose, onSaved }: {
               )}
             </div>
             <div>
-              {label("DELIVERY TIME (DAYS ONLY)")}
+              {label("DELIVERY TIME (DAYS ONLY)", true)}
               <input className="input mt-1" inputMode="numeric" value={days}
                      onChange={(e) => setDays(e.target.value.replace(/[^0-9]/g, ""))} />
             </div>
@@ -504,15 +536,19 @@ function RequestForm({ api, initial, onClose, onSaved }: {
               <textarea className="input mt-1 min-h-[64px]" value={material} onChange={(e) => setMaterial(e.target.value)} />
             </div>
             <div>
-              {label("CUSTOMER NAME")}
+              {label("CUSTOMER CONTACT PERSON", true)}
+              <input className="input mt-1" value={contact} onChange={(e) => setContact(e.target.value)} />
+            </div>
+            <div>
+              {label("CUSTOMER NAME", true)}
               <input className="input mt-1" value={customer} onChange={(e) => setCustomer(e.target.value)} />
             </div>
             <div>
-              {label("CUSTOMER PO NUMBER")}
+              {label("CUSTOMER PO NUMBER", true)}
               <input className="input mt-1" value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} />
             </div>
             <div>
-              {label("SALE BILL NUMBER")}
+              {label("SALE BILL NUMBER", true)}
               <input className="input mt-1" value={saleBill} onChange={(e) => setSaleBill(e.target.value)} />
             </div>
             <div>
@@ -526,8 +562,57 @@ function RequestForm({ api, initial, onClose, onSaved }: {
               <textarea className="input mt-1 min-h-[56px]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
             </div>
           </div>
+          <div>
+            {label("PO / PI ATTACHMENT", true)}
+            <div className="mt-1 space-y-1.5">
+              {initial?.attachments.map((a) => (
+                <div key={a.id} className="flex items-center gap-1.5 text-sm text-brand-muted">
+                  <FileText size={13} className="shrink-0" /> <span className="truncate">{a.filename}</span>
+                  <span className="text-[11px]">· {t("attached")}</span>
+                </div>
+              ))}
+              {files.map((f, i) => (
+                <div key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 rounded-md border border-brand-border px-2.5 py-1.5 text-sm">
+                  <span className="flex min-w-0 items-center gap-1.5 text-brand-dark">
+                    <FileText size={13} className="shrink-0 text-brand-muted" />
+                    <span className="truncate">{f.name}</span>
+                    <span className="shrink-0 text-[11px] text-brand-muted">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                  </span>
+                  <button className="btn-ghost h-6 px-1.5" title={t("Remove")} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+              {attachedCount + files.length < PO_PI_MAX_FILES && (
+                <label className="btn-outline h-8 cursor-pointer text-xs">
+                  <Paperclip size={12} /> {t("Choose files")}
+                  <input
+                    type="file"
+                    multiple
+                    className="hidden"
+                    accept={PO_PI_ACCEPT}
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      const problem = picked.map(poPiFileProblem).find(Boolean);
+                      if (problem) return setErr(problem);
+                      const room = PO_PI_MAX_FILES - attachedCount - files.length;
+                      if (picked.length > room) {
+                        return setErr(t("At most {n} files can be attached.", { n: PO_PI_MAX_FILES }));
+                      }
+                      setErr(null);
+                      setFiles([...files, ...picked]);
+                    }}
+                  />
+                </label>
+              )}
+              <div className="text-[11px] text-brand-muted">
+                {t("Up to {n} files, max {mb} MB each: PDF, JPG, PNG, Word or Excel.", { n: PO_PI_MAX_FILES, mb: PO_PI_MAX_MB })}
+              </div>
+            </div>
+          </div>
           <p className="text-xs text-brand-muted">
-            {t("COMPANY NAME and HARIOM PERSON are filled in for you. Attach the PO / PI from the request after saving it.")}
+            {t("COMPANY NAME and HARIOM PERSON are filled in for you.")}
           </p>
           {err && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{err}</div>}
         </div>

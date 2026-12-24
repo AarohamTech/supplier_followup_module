@@ -23,6 +23,7 @@ class PaymentRequestIn(BaseModel):
     customer_name: Optional[str] = Field(default=None, max_length=255)
     customer_po_no: Optional[str] = Field(default=None, max_length=64)
     sale_bill_no: Optional[str] = Field(default=None, max_length=64)
+    customer_contact_person: Optional[str] = Field(default=None, max_length=255)
     request_remarks: Optional[str] = Field(default=None, max_length=4000)
 
 

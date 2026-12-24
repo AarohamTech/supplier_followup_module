@@ -62,14 +62,15 @@ export const COLUMN_LABELS: Record<string, string> = {
   material_description: "MATERIAL DESCRIPTION",
   delivery_days: "DELIVERY TIME (DAYS ONLY)",
   requested_by_name: "HARIOM PERSON",
+  customer_contact_person: "CUSTOMER CONTACT PERSON",
   customer_name: "CUSTOMER NAME",
   customer_po_no: "CUSTOMER PO NUMBER",
   sale_bill_no: "SALE BILL NUMBER",
   cust_bill_status: "CUST BILL STATUS",
   gst_status: "GST STATUS",
   gst_remarks: "GST Remark",
-  sunil_status: "SUNIL STATUS",
-  sunil_remarks: "SUNIL Remark",
+  sunil_status: "ACCOUNT STATUS",
+  sunil_remarks: "ACCOUNT Remark",
   payment_status: "PAYMENT STATUS",
   attachment: "PO / PI Attachment",
 };
@@ -222,6 +223,21 @@ export function History({ items }: { items: PaymentRequestDetail["history"] }) {
 
 // ── PO / PI attachments ───────────────────────────────────────────────────────
 /** File list with download, plus an Attach button when allowed. `compact` is the grid cell. */
+/** PO / PI attachments: the same rules the API enforces. */
+export const PO_PI_MAX_FILES = 5;
+export const PO_PI_MAX_MB = 10;
+export const PO_PI_ACCEPT = ".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx";
+
+/** Why this file can't be attached, or null when it can. */
+export function poPiFileProblem(f: File): string | null {
+  const ext = f.name.toLowerCase().slice(f.name.lastIndexOf("."));
+  if (f.name.lastIndexOf(".") < 0 || !PO_PI_ACCEPT.split(",").includes(ext)) {
+    return `${f.name}: only PDF, JPG, PNG, Word or Excel files can be attached.`;
+  }
+  if (f.size > PO_PI_MAX_MB * 1024 * 1024) return `${f.name}: file too large (max ${PO_PI_MAX_MB} MB).`;
+  return null;
+}
+
 export function PoPiFiles({
   files,
   enabled,
@@ -271,18 +287,21 @@ export function PoPiFiles({
           <span className="truncate">{a.filename}</span>
         </button>
       ))}
-      {canUpload && enabled && (
+      {canUpload && enabled && files.length < PO_PI_MAX_FILES && (
         <label className={cn("btn-ghost cursor-pointer text-xs", compact ? "h-6 px-1.5" : "h-7 px-2")}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
           {t("Attach")}
           <input
             type="file"
             className="hidden"
+            accept={PO_PI_ACCEPT}
             disabled={busy}
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
+              const problem = poPiFileProblem(f);
+              if (problem) return setErr(problem);
               setBusy(true);
               setErr(null);
               onUpload(f).catch((x) => setErr(errMsg(x))).finally(() => setBusy(false));
@@ -307,6 +326,7 @@ export function RequestInfo({ d }: { d: PaymentRequestDetail }) {
       <Field label="DELIVERY TIME (DAYS ONLY)">{d.delivery_days ?? "—"}</Field>
       <Field label="MATERIAL DESCRIPTION" wide>{d.material_description ?? "—"}</Field>
       <Field label="HARIOM PERSON">{d.requested_by_name}{d.requested_by_kind === "employee" ? " (employee)" : ""}</Field>
+      <Field label="CUSTOMER CONTACT PERSON">{d.customer_contact_person ?? "—"}</Field>
       <Field label="CUSTOMER NAME">{d.customer_name ?? "—"}</Field>
       <Field label="CUSTOMER PO NUMBER">{d.customer_po_no ?? "—"}</Field>
       <Field label="SALE BILL NUMBER">{d.sale_bill_no ?? "—"}</Field>
@@ -323,8 +343,8 @@ export function AccountColumns({ d }: { d: PaymentRequestDetail }) {
     <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
       <Field label="GST STATUS"><SheetBadge field="gst_status" value={d.gst_status} /></Field>
       <Field label="GST Remark">{d.gst_remarks ?? "—"}</Field>
-      <Field label="SUNIL STATUS"><SheetBadge field="sunil_status" value={d.sunil_status} /></Field>
-      <Field label="SUNIL Remark">{d.sunil_remarks ?? "—"}</Field>
+      <Field label="ACCOUNT STATUS"><SheetBadge field="sunil_status" value={d.sunil_status} /></Field>
+      <Field label="ACCOUNT Remark">{d.sunil_remarks ?? "—"}</Field>
       <Field label="PAYMENT STATUS"><SheetBadge field="payment_status" value={d.payment_status} /></Field>
       <Field label="CUST BILL STATUS">{d.cust_bill_status ?? "—"}</Field>
     </div>

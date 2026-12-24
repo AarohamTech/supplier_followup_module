@@ -134,68 +134,91 @@ def find_procurement_record(
     usually quote their own PO document number (`po_short_ref`, e.g.
     2627-001703) rather than our internal counter, so that reference is matched
     too — and first, since it is the more specific number.
+
+    Where to look, in order: the parsed hint, then the subject, then what the
+    sender wrote in this mail (above the quoted history), then the whole body.
+    Within one text the number that appears FIRST wins — a reply's quoted
+    history often mentions other POs of the same supplier.
+
+    Sender not mapped to a supplier (``supplier_name`` empty): only a PO
+    document number that belongs to exactly one supplier is matched; a bare
+    counter is never matched, since it can belong to several suppliers.
     """
+    scoped_name = (supplier_name or "").strip().upper() or None
 
     def _scoped(stmt):
-        if supplier_name and supplier_name.strip():
-            stmt = stmt.where(
-                func.upper(ProcurementRecord.supplier_name)
-                == supplier_name.strip().upper()
-            )
+        if scoped_name:
+            stmt = stmt.where(func.upper(ProcurementRecord.supplier_name) == scoped_name)
         return stmt
+
+    def _by_ref(ref: str) -> Optional[ProcurementRecord]:
+        stmt = select(ProcurementRecord).where(func.upper(ProcurementRecord.po_short_ref) == ref.upper())
+        if not scoped_name:
+            names = {
+                (n or "").strip().upper()
+                for n in db.scalars(stmt.with_only_columns(ProcurementRecord.supplier_name).distinct())
+            }
+            if len(names) != 1:
+                return None  # unknown, or shared by several suppliers: don't guess
+        return db.scalar(_scoped(stmt).order_by(ProcurementRecord.created_at.desc()))
+
+    def _by_counter(po: str) -> Optional[ProcurementRecord]:
+        if not scoped_name:
+            return None  # recycled across suppliers
+        return db.scalar(
+            _scoped(select(ProcurementRecord).where(ProcurementRecord.supplier_po_no == po))
+            .order_by(ProcurementRecord.created_at.desc())
+        )
 
     # The parsed "PO number" may be either our counter or the supplier's own
     # document reference — try both, most specific first.
     if supplier_po_no:
         hint = supplier_po_no.strip()
-        rec = db.scalar(
-            _scoped(
-                select(ProcurementRecord).where(
-                    func.upper(ProcurementRecord.po_short_ref) == hint.upper()
-                )
-            ).order_by(ProcurementRecord.created_at.desc())
-        )
-        if rec:
-            return rec
-        rec = db.scalar(
-            _scoped(
-                select(ProcurementRecord).where(
-                    ProcurementRecord.supplier_po_no == hint
-                )
-            ).order_by(ProcurementRecord.created_at.desc())
-        )
+        rec = _by_ref(hint) or _by_counter(hint)
         if rec:
             return rec
 
-    haystack = " ".join(filter(None, [subject or "", body or ""]))
-    if not haystack:
+    texts: list[str] = []
+    from .mail_parser_service import primary_reply_section
+
+    for text in (subject, primary_reply_section(body), body):
+        if text and text.strip() and text not in texts:
+            texts.append(text)
+    if not texts:
         return None
 
-    ref_candidates = db.scalars(
-        _scoped(select(ProcurementRecord.po_short_ref)).distinct()
-    ).all()
-    po_candidates = db.scalars(
-        _scoped(select(ProcurementRecord.supplier_po_no)).distinct()
-    ).all()
-    haystack_upper = haystack.upper()
-    # Document references first (longer + globally distinctive), then counters.
-    # Longest first so a longer number wins over a shorter one it contains, and
-    # require a standalone-token match (not embedded inside a longer string) to
-    # avoid linking a reply to the wrong PO (e.g. "PO-12" inside "PO-1234").
-    scan_plan = [
-        (ref_candidates, ProcurementRecord.po_short_ref, True),
-        (po_candidates, ProcurementRecord.supplier_po_no, False),
-    ]
-    for candidates, column, upper_match in scan_plan:
-        for po in sorted((p for p in candidates if p), key=len, reverse=True):
+    refs = [p for p in db.scalars(_scoped(select(ProcurementRecord.po_short_ref)).distinct()) if p]
+    counters = (
+        [p for p in db.scalars(_scoped(select(ProcurementRecord.supplier_po_no)).distinct()) if p]
+        if scoped_name
+        else []
+    )
+
+    def _hits(text_upper: str, numbers: list[str]) -> list[tuple[int, int, str]]:
+        # Standalone-token matches only ("PO-12" must not hit inside "PO-1234").
+        out = []
+        for po in numbers:
             pattern = r"(?<![A-Za-z0-9])" + re.escape(po.upper()) + r"(?![A-Za-z0-9])"
-            if re.search(pattern, haystack_upper):
-                col = func.upper(column) if upper_match else column
-                val = po.upper() if upper_match else po
-                return db.scalar(
-                    _scoped(select(ProcurementRecord).where(col == val))
-                    .order_by(ProcurementRecord.created_at.desc())
-                )
+            out.extend((m.start(), m.end(), po) for m in re.finditer(pattern, text_upper))
+        return out
+
+    for text in texts:
+        upper = text.upper()
+        ref_hits = _hits(upper, refs)
+        # A counter inside a matched document number (e.g. "001703" inside
+        # "2627-001703") is part of that number, not a separate PO.
+        counter_hits = [
+            h for h in _hits(upper, counters)
+            if not any(rs <= h[0] and h[1] <= re_ for rs, re_, _ in ref_hits)
+        ]
+        candidates = [(s, -(e - s), 0, po) for s, e, po in ref_hits] + [
+            (s, -(e - s), 1, po) for s, e, po in counter_hits
+        ]
+        # Earliest first; at the same spot the longer number, then a document number.
+        for _start, _neg_len, kind, po in sorted(candidates):
+            rec = _by_ref(po) if kind == 0 else _by_counter(po)
+            if rec:
+                return rec
     return None
 
 

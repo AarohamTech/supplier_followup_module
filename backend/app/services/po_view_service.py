@@ -333,6 +333,50 @@ def _material(r: ProcurementRecord) -> dict[str, Any]:
     }
 
 
+def _requester_names(db: Session, rows: list[ProcurementRecord]) -> dict[int, str]:
+    """Who raised each cancellation, by name (lines store only the emp code or
+    email). The portal user with that emp code / email wins (staff account over
+    an employee-portal duplicate); otherwise the name saved on the request."""
+    from ..models.po_cancel_request import PoCancelRequest
+    from ..models.user import User
+
+    def _chunks(items: list[str]):
+        for i in range(0, len(items), 500):
+            yield items[i:i + 500]
+
+    ids = sorted({r.cancel_request_id for r in rows if r.cancel_request_id})
+    saved: dict[str, str] = {}
+    for chunk in _chunks(ids):
+        for rid, name in db.execute(
+            select(PoCancelRequest.request_id, PoCancelRequest.created_by_name)
+            .where(PoCancelRequest.request_id.in_(chunk))
+        ).all():
+            if name and name.strip():
+                saved[rid] = name.strip()
+
+    keys = sorted({(r.cancel_requested_by or "").strip().lower() for r in rows} - {""})
+    people: dict[str, tuple[bool, str]] = {}  # key → (is staff, name)
+    for chunk in _chunks(keys):
+        for u in db.scalars(select(User).where(
+            func.lower(User.emp_code).in_(chunk) | func.lower(User.email).in_(chunk)
+        )).all():
+            name = (u.full_name or u.username or "").strip()
+            if not name:
+                continue
+            staff = u.role != "employee"
+            for key in {(u.emp_code or "").strip().lower(), (u.email or "").strip().lower()} & set(chunk):
+                if key not in people or (staff and not people[key][0]):
+                    people[key] = (staff, name)
+
+    out: dict[int, str] = {}
+    for r in rows:
+        person = people.get((r.cancel_requested_by or "").strip().lower())
+        name = person[1] if person else saved.get(r.cancel_request_id or "")
+        if name:
+            out[r.id] = name
+    return out
+
+
 def cancel_requests(db: Session) -> list[dict[str, Any]]:
     """Every PO line where a cancellation was ever requested (PENDING = awaiting
     the ERP, CANCELLED = ERP approved, REJECTED = ERP declined), newest first — the admin
@@ -342,6 +386,7 @@ def cancel_requests(db: Session) -> list[dict[str, Any]]:
         select(R).where(R.cancellation_status.isnot(None))
         .order_by(R.cancel_requested_at.desc().nullslast(), R.id.desc())
     ).all()
+    names = _requester_names(db, rows)
     return [
         {
             "procurement_record_id": r.id,
@@ -354,6 +399,7 @@ def cancel_requests(db: Session) -> list[dict[str, Any]]:
             "customer_name": r.customer_name,
             "cancellation_status": r.cancellation_status,
             "cancel_requested_by": r.cancel_requested_by,
+            "cancel_requested_by_name": names.get(r.id),
             "cancel_requested_at": _as_dt(r.cancel_requested_at),
             "cancel_remark": r.cancel_remark,
             "cancel_request_id": r.cancel_request_id,

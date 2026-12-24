@@ -15,10 +15,11 @@ import { useT } from "@/lib/i18n";
 
 export type CancelStatus = "" | "PENDING" | "CANCELLED" | "REJECTED";
 
-/** Lines that may go in a cancel request (mirrors the backend check). */
+/** Lines that may go in a cancel request (mirrors the backend check). A line
+ *  whose PO is NOT GENERATED is cancelled too: the ERP finds it as an INDENT
+ *  line (backend po_line_keys.py). */
 export function canCancel(r: OrderLine, status: string): boolean {
   if (r.closed) return false;
-  if ((r.po_status || "").trim().toUpperCase() === "NOT GENERATED") return false;
   return status !== "PENDING" && status !== "CANCELLED";
 }
 
