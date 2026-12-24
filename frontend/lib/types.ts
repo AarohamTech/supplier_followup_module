@@ -2164,6 +2164,8 @@ export interface PaymentRequestRow {
   version: number;
   requested_by_user_id: number;
   requested_by_name: string | null;
+  /** "HARIOM PERSON" picked on the form (falls back to requested_by_name). */
+  hariom_person: string | null;
   requested_by_kind: "staff" | "employee";
   company_code: string | null;
   company_name: string | null;
@@ -2225,6 +2227,8 @@ export interface PaymentRequestInput {
   customer_po_no?: string | null;
   sale_bill_no?: string | null;
   customer_contact_person?: string | null;
+  company_name?: string | null;
+  hariom_person?: string | null;
   request_remarks?: string | null;
 }
 

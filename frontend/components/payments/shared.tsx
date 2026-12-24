@@ -10,6 +10,24 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { PaymentAttachment, PaymentRequestDetail } from "@/lib/types";
 
+// ── The form's dropdown lists (copied from the HARIOMTECH Google Form) ───────
+// Edit these lists to add or remove a choice; nothing else needs to change.
+export const COMPANY_NAMES = ["HARIOM ENTERPRISES KOP", "HARIOM TECH", "HARIOM ENTERPRISES UKD"];
+export const HARIOM_PEOPLE = [
+  "Vijay Parit", "Sudarshan Shitole", "Ganesh Dherekar", "Suraj Bargale", "Kapil Patil", "Vaibhav Utture",
+  "Avinash Khot", "Harshal Shivalkar", "Prashant Gaikwad", "Sandeep Munde", "Pramod Parit", "Siddhesh Bhagat",
+  "Omkar Balugade", "Umesh Sutar", "Yuvraj Kesarkar", "Shahrukh Shaikh", "Ashok Patil", "Prathmesh Dixit",
+  "Shubham Shendre",
+];
+export const CUSTOMER_NAMES = [
+  "SRF", "SJI", "ALPL", "KFPL", "KFPLU1", "EDS", "ZEE", "ACC", "SRF-UKD", "SRF-DEWAS", "ALL COMPANIES",
+];
+
+/** The list, plus the current value when it is not one of the choices (older rows). */
+export function choicesWith(list: string[], current: string): string[] {
+  return current && !list.some((c) => c.toLowerCase() === current.toLowerCase()) ? [current, ...list] : list;
+}
+
 // ── Badge tones ───────────────────────────────────────────────────────────────
 export const TONE = {
   grey: "bg-subtle text-brand-muted",
@@ -61,7 +79,7 @@ export const COLUMN_LABELS: Record<string, string> = {
   requested_amount: "AMOUNT",
   material_description: "MATERIAL DESCRIPTION",
   delivery_days: "DELIVERY TIME (DAYS ONLY)",
-  requested_by_name: "HARIOM PERSON",
+  hariom_person: "HARIOM PERSON",
   customer_contact_person: "CUSTOMER CONTACT PERSON",
   customer_name: "CUSTOMER NAME",
   customer_po_no: "CUSTOMER PO NUMBER",
@@ -325,7 +343,8 @@ export function RequestInfo({ d }: { d: PaymentRequestDetail }) {
       <Field label="AMOUNT"><span className="font-semibold tabular-nums">{money(d.requested_amount)}</span></Field>
       <Field label="DELIVERY TIME (DAYS ONLY)">{d.delivery_days ?? "—"}</Field>
       <Field label="MATERIAL DESCRIPTION" wide>{d.material_description ?? "—"}</Field>
-      <Field label="HARIOM PERSON">{d.requested_by_name}{d.requested_by_kind === "employee" ? " (employee)" : ""}</Field>
+      <Field label="HARIOM PERSON">{d.hariom_person ?? d.requested_by_name}</Field>
+      <Field label="Filled in by">{d.requested_by_name}{d.requested_by_kind === "employee" ? " (employee)" : ""}</Field>
       <Field label="CUSTOMER CONTACT PERSON">{d.customer_contact_person ?? "—"}</Field>
       <Field label="CUSTOMER NAME">{d.customer_name ?? "—"}</Field>
       <Field label="CUSTOMER PO NUMBER">{d.customer_po_no ?? "—"}</Field>

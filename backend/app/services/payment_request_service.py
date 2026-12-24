@@ -382,6 +382,7 @@ def _supplier_id(db: Session, name: Optional[str]) -> Optional[int]:
 # ── Requester actions ─────────────────────────────────────────────────────────
 REQUESTER_TEXT = {
     "customer_name": 255, "customer_po_no": 64, "sale_bill_no": 64, "customer_contact_person": 255,
+    "hariom_person": 255,
     "material_description": 4000, "request_remarks": 4000,
 }
 
@@ -407,6 +408,9 @@ def _apply_requester_fields(db: Session, user: User, r: PaymentRequest, data: di
         r.supplier_gst_number = gst
     if "supplier_name" in data:
         r.supplier_name = _clean(data.get("supplier_name"), 255)
+    # Company picked on the form; a blank pick keeps the current company.
+    if _clean(data.get("company_name"), 255):
+        r.company_name = _clean(data.get("company_name"), 255)
     if "supplier_po_no" in data:
         po = _clean(data.get("supplier_po_no"), 64)
         if po:
@@ -511,6 +515,8 @@ def create(db: Session, user: User, data: dict[str, Any], *, submit: bool = Fals
         stage="DRAFT",
     )
     _apply_requester_fields(db, user, r, data)
+    if not r.hariom_person:
+        r.hariom_person = r.requested_by_name
     if not r.supplier_name:
         raise PaymentRequestError("Enter the supplier name, or pick a PO.")
     db.add(r)
@@ -765,7 +771,7 @@ def _notify_submitted(db: Session, r: PaymentRequest, *, resubmitted: bool) -> N
         db, [u.id for u in account_users(db)],
         type="payment_request_submitted",
         title=f"Payment request {r.request_no} {verb}",
-        body=f"{r.requested_by_name or ''} · {r.supplier_name or ''} · ₹{_dec(r.requested_amount):,.2f}",
+        body=f"{r.hariom_person or r.requested_by_name or ''} · {r.supplier_name or ''} · ₹{_dec(r.requested_amount):,.2f}",
         link=f"/account-workload?request={r.id}",
         supplier_po_no=r.supplier_po_no,
     )
@@ -787,13 +793,14 @@ def apply_filters(stmt, f: dict[str, Any]):
         v = like(f["q"])
         stmt = stmt.where(or_(
             PR.request_no.ilike(v), PR.supplier_name.ilike(v), PR.requested_by_name.ilike(v),
+            PR.hariom_person.ilike(v), PR.customer_contact_person.ilike(v),
             PR.customer_name.ilike(v), PR.customer_po_no.ilike(v), PR.sale_bill_no.ilike(v),
             PR.material_description.ilike(v), PR.supplier_po_no.ilike(v), PR.cust_bill_status.ilike(v),
             PR.gst_remarks.ilike(v), PR.sunil_remarks.ilike(v),
         ))
     for key, cols in (
         ("request_no", (PR.request_no,)),
-        ("requested_by", (PR.requested_by_name,)),
+        ("requested_by", (PR.requested_by_name, PR.hariom_person)),
         ("company", (PR.company_name, PR.company_code)),
         ("supplier", (PR.supplier_name,)),
         ("customer", (PR.customer_name,)),
@@ -990,6 +997,7 @@ def row_out(r: PaymentRequest, attachments: Optional[list[MessageAttachment]] = 
         "version": r.version,
         "requested_by_user_id": r.requested_by_user_id,
         "requested_by_name": r.requested_by_name,
+        "hariom_person": r.hariom_person or r.requested_by_name,
         "requested_by_kind": r.requested_by_kind,
         "company_code": r.company_code,
         "company_name": r.company_name,
@@ -1092,7 +1100,7 @@ def export_xlsx(db: Session, f: dict[str, Any]) -> bytes:
     wb.remove(wb.active)
     sheet(wb, "Advance Payment Sheet", EXPORT_HEADERS, [[
         r.submitted_at, r.company_name, r.supplier_name, r.requested_amount, r.material_description,
-        r.delivery_days, r.requested_by_name, r.customer_contact_person, r.customer_name, r.customer_po_no, r.sale_bill_no,
+        r.delivery_days, r.hariom_person or r.requested_by_name, r.customer_contact_person, r.customer_name, r.customer_po_no, r.sale_bill_no,
         r.cust_bill_status, label("gst_status", r.gst_status), r.gst_remarks,
         label("sunil_status", r.sunil_status), r.sunil_remarks, label("payment_status", r.payment_status),
         ", ".join(a.filename for a in atts.get(r.id, [])) or None,

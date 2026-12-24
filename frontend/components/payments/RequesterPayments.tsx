@@ -2,17 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AttachButton, AttachmentDropArea } from "@/components/attachments/Attachments";
 import PageHeader from "@/components/layout/PageHeader";
-import { FileText, Loader2, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from "@/components/icons";
+import { FileText, Loader2, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from "@/components/icons";
 import { paymentRequestApi, type PaymentRequesterBase } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 import type { PaymentPoOption, PaymentRequestDetail, PaymentRequestRow } from "@/lib/types";
 import {
   AccountColumns,
+  COMPANY_NAMES,
+  CUSTOMER_NAMES,
   Drawer,
+  HARIOM_PEOPLE,
   History,
-  PO_PI_ACCEPT,
   PO_PI_MAX_FILES,
   PO_PI_MAX_MB,
   PoPiFiles,
@@ -21,11 +25,11 @@ import {
   poPiFileProblem,
   SheetBadge,
   StageBadge,
+  choicesWith,
   errMsg,
   money,
 } from "./shared";
 
-const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const REFRESH_MS = 30_000;
 const VIEWS: { value: string; label: string }[] = [
   { value: "", label: "All" },
@@ -339,10 +343,22 @@ function RequestForm({ api, initial, onClose, onSaved }: {
   const [customerPo, setCustomerPo] = useState(initial?.customer_po_no ?? "");
   const [saleBill, setSaleBill] = useState(initial?.sale_bill_no ?? "");
   const [contact, setContact] = useState(initial?.customer_contact_person ?? "");
+  const { user, company: activeCompany } = useAuth();
+  // Defaults: the logged-in person when they are on the HARIOM PERSON list,
+  // and HARIOM TECH when working in the Hariom Tech company.
+  const [companyName, setCompanyName] = useState(() => {
+    if (initial?.company_name) return initial.company_name;
+    const label = `${activeCompany?.display_name ?? ""} ${activeCompany?.code ?? ""}`.toUpperCase();
+    return label.includes("TECH") ? "HARIOM TECH" : "";
+  });
+  const [hariom, setHariom] = useState(() => {
+    if (initial) return initial.hariom_person ?? initial.requested_by_name ?? "";
+    const me = (user?.full_name ?? "").trim().toLowerCase();
+    return HARIOM_PEOPLE.find((n) => n.toLowerCase() === me) ?? "";
+  });
   // PO / PI files picked in this form; uploaded when the request is saved.
   const [files, setFiles] = useState<File[]>([]);
   const attachedCount = initial?.attachments.length ?? 0;
-  const [gst, setGst] = useState(initial?.supplier_gst_number ?? "");
   const [remarks, setRemarks] = useState(initial?.request_remarks ?? "");
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -369,25 +385,34 @@ function RequestForm({ api, initial, onClose, onSaved }: {
     setPo(o);
     setPicking(false);
     setSupplier(o.supplier_name ?? "");
-    if (!customer.trim() && o.customer_name) setCustomer(o.customer_name);
+    const listed = CUSTOMER_NAMES.find((c) => c.toLowerCase() === (o.customer_name ?? "").trim().toLowerCase());
+    if (!customer.trim() && listed) setCustomer(listed);
     if (!material.trim()) setMaterial(o.materials.join("; "));
     if (!days && o.lead_time_days != null) setDays(String(o.lead_time_days));
   };
 
-  const gstNorm = gst.replace(/\s/g, "").toUpperCase();
-  const gstBad = gstNorm !== "" && !GSTIN_RE.test(gstNorm);
   const amt = Number(amount.replace(/[,₹\s]/g, ""));
   const amountBad = amount !== "" && (!Number.isFinite(amt) || amt <= 0);
+
+  // Picked or dropped PO / PI files: checked here, uploaded when the request is saved.
+  const addFiles = (picked: File[]) => {
+    const problem = picked.map(poPiFileProblem).find(Boolean);
+    if (problem) return setErr(problem);
+    if (picked.length > PO_PI_MAX_FILES - attachedCount - files.length) {
+      return setErr(t("At most {n} files can be attached.", { n: PO_PI_MAX_FILES }));
+    }
+    setErr(null);
+    setFiles((cur) => [...cur, ...picked]);
+  };
 
   const save = async (submit: boolean) => {
     setErr(null);
     if (!supplier.trim()) return setErr(t("Enter the supplier name, or pick a PO."));
     if (amount === "" || amountBad) return setErr(t("Enter an amount greater than zero."));
-    if (gstBad) return setErr(t("Supplier GST number must be a valid 15-character GSTIN."));
     if (submit) {
       const missing = [
         [material, "MATERIAL DESCRIPTION"], [days, "DELIVERY TIME (DAYS ONLY)"],
-        [contact, "CUSTOMER CONTACT PERSON"], [customer, "CUSTOMER NAME"],
+        [hariom, "HARIOM PERSON"], [contact, "CUSTOMER CONTACT PERSON"], [customer, "CUSTOMER NAME"],
         [customerPo, "CUSTOMER PO NUMBER"], [saleBill, "SALE BILL NUMBER"],
       ].find(([v]) => !v.trim());
       if (missing) return setErr(t("{field} is required to submit.", { field: t(missing[1]) }));
@@ -407,7 +432,8 @@ function RequestForm({ api, initial, onClose, onSaved }: {
       customer_po_no: customerPo.trim() || null,
       sale_bill_no: saleBill.trim() || null,
       customer_contact_person: contact.trim() || null,
-      supplier_gst_number: gstNorm || null,
+      company_name: companyName || null,
+      hariom_person: hariom || null,
       request_remarks: remarks.trim() || null,
     };
     setBusy(submit ? "submit" : "draft");
@@ -439,8 +465,10 @@ function RequestForm({ api, initial, onClose, onSaved }: {
   };
 
   const correcting = initial?.stage === "SUBMITTED";
-  const label = (text: string, required = false) => (
-    <label className="text-xs font-medium text-brand-muted">{t(text)}{required ? " *" : ""}</label>
+  const label = (text: string, required = false, no?: number) => (
+    <label className="text-xs font-medium text-brand-muted">
+      {no ? `${no}) ` : ""}{t(text)}{required && <span className="text-signal-red"> *</span>}
+    </label>
   );
 
   return (
@@ -512,14 +540,21 @@ function RequestForm({ api, initial, onClose, onSaved }: {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              {label("SUPPLIER NAME", true)}
+            <div>
+              {label("COMPANY NAME", false, 1)}
+              <select className="input mt-1" value={companyName} onChange={(e) => setCompanyName(e.target.value)}>
+                <option value="">{t("Choose")}</option>
+                {choicesWith(COMPANY_NAMES, companyName).map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              {label("SUPPLIER NAME", true, 2)}
               <input className="input mt-1" value={supplier} disabled={!!po}
                      title={po ? t("Comes from the linked PO") : undefined}
                      onChange={(e) => setSupplier(e.target.value)} />
             </div>
             <div>
-              {label("AMOUNT (₹)", true)}
+              {label("AMOUNT (₹)", true, 3)}
               <input className={`input mt-1 tabular-nums ${amountBad ? "!border-signal-red" : ""}`} inputMode="decimal"
                      placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
               {po?.po_value != null && amt > po.po_value && (
@@ -527,93 +562,88 @@ function RequestForm({ api, initial, onClose, onSaved }: {
               )}
             </div>
             <div>
-              {label("DELIVERY TIME (DAYS ONLY)", true)}
+              {label("DELIVERY TIME (DAYS ONLY)", true, 5)}
               <input className="input mt-1" inputMode="numeric" value={days}
                      onChange={(e) => setDays(e.target.value.replace(/[^0-9]/g, ""))} />
             </div>
-            <div className="sm:col-span-2">
-              {label("MATERIAL DESCRIPTION", true)}
+            <div className="sm:col-span-2 sm:row-start-3">
+              {label("MATERIAL DESCRIPTION", true, 4)}
               <textarea className="input mt-1 min-h-[64px]" value={material} onChange={(e) => setMaterial(e.target.value)} />
             </div>
             <div>
-              {label("CUSTOMER CONTACT PERSON", true)}
+              {label("HARIOM PERSON", true, 6)}
+              <select className="input mt-1" value={hariom} onChange={(e) => setHariom(e.target.value)}>
+                <option value="">{t("Choose")}</option>
+                {choicesWith(HARIOM_PEOPLE, hariom).map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+            <div>
+              {label("CUSTOMER CONTACT PERSON", true, 7)}
               <input className="input mt-1" value={contact} onChange={(e) => setContact(e.target.value)} />
             </div>
             <div>
-              {label("CUSTOMER NAME", true)}
-              <input className="input mt-1" value={customer} onChange={(e) => setCustomer(e.target.value)} />
+              {label("CUSTOMER NAME", true, 8)}
+              <select className="input mt-1" value={customer} onChange={(e) => setCustomer(e.target.value)}>
+                <option value="">{t("Choose")}</option>
+                {choicesWith(CUSTOMER_NAMES, customer).map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </div>
             <div>
-              {label("CUSTOMER PO NUMBER", true)}
+              {label("CUSTOMER PO NUMBER", true, 9)}
               <input className="input mt-1" value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} />
             </div>
             <div>
-              {label("SALE BILL NUMBER", true)}
+              {label("SALE BILL NUMBER", true, 10)}
               <input className="input mt-1" value={saleBill} onChange={(e) => setSaleBill(e.target.value)} />
-            </div>
-            <div>
-              {label("Supplier GST Number")}
-              <input className={`input mt-1 font-mono uppercase ${gstBad ? "!border-signal-red" : ""}`} maxLength={20}
-                     placeholder="27ABCDE1234F1Z5" value={gst} onChange={(e) => setGst(e.target.value)} />
-              {gstBad && <div className="mt-1 text-[11px] text-signal-red">{t("Not a valid 15-character GSTIN.")}</div>}
-            </div>
-            <div className="sm:col-span-2">
-              {label("Remarks for Accounts")}
-              <textarea className="input mt-1 min-h-[56px]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
             </div>
           </div>
           <div>
-            {label("PO / PI ATTACHMENT", true)}
-            <div className="mt-1 space-y-1.5">
-              {initial?.attachments.map((a) => (
-                <div key={a.id} className="flex items-center gap-1.5 text-sm text-brand-muted">
-                  <FileText size={13} className="shrink-0" /> <span className="truncate">{a.filename}</span>
-                  <span className="text-[11px]">· {t("attached")}</span>
+            {label("PO / PI ATTACHMENT", true, 11)}
+            <AttachmentDropArea onFiles={addFiles} disabled={attachedCount + files.length >= PO_PI_MAX_FILES} className="mt-1">
+              <div className="rounded-lg border border-dashed border-brand-border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-wide text-brand-muted">{t("Attachments")}</span>
+                  {attachedCount + files.length < PO_PI_MAX_FILES && (
+                    <AttachButton
+                      onFiles={addFiles}
+                      className="inline-flex items-center gap-1 rounded-md border border-brand-border px-2 py-1 text-xs hover:bg-subtle"
+                    />
+                  )}
                 </div>
-              ))}
-              {files.map((f, i) => (
-                <div key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 rounded-md border border-brand-border px-2.5 py-1.5 text-sm">
-                  <span className="flex min-w-0 items-center gap-1.5 text-brand-dark">
-                    <FileText size={13} className="shrink-0 text-brand-muted" />
-                    <span className="truncate">{f.name}</span>
-                    <span className="shrink-0 text-[11px] text-brand-muted">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
-                  </span>
-                  <button className="btn-ghost h-6 px-1.5" title={t("Remove")} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                    <X size={12} />
-                  </button>
+                {attachedCount + files.length === 0 ? (
+                  <p className="mt-1 text-xs text-brand-muted">{t("Drop files here or use the paperclip.")}</p>
+                ) : (
+                  <div className="mt-2 space-y-1.5">
+                    {initial?.attachments.map((a) => (
+                      <div key={a.id} className="flex items-center gap-1.5 text-sm text-brand-muted">
+                        <FileText size={13} className="shrink-0" /> <span className="truncate">{a.filename}</span>
+                        <span className="text-[11px]">· {t("attached")}</span>
+                      </div>
+                    ))}
+                    {files.map((f, i) => (
+                      <div key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 rounded-md border border-brand-border px-2.5 py-1.5 text-sm">
+                        <span className="flex min-w-0 items-center gap-1.5 text-brand-dark">
+                          <FileText size={13} className="shrink-0 text-brand-muted" />
+                          <span className="truncate">{f.name}</span>
+                          <span className="shrink-0 text-[11px] text-brand-muted">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                        </span>
+                        <button className="btn-ghost h-6 px-1.5" title={t("Remove")} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-2 text-[11px] text-brand-muted">
+                  {t("Up to {n} files, max {mb} MB each: PDF, JPG, PNG, Word or Excel.", { n: PO_PI_MAX_FILES, mb: PO_PI_MAX_MB })}
                 </div>
-              ))}
-              {attachedCount + files.length < PO_PI_MAX_FILES && (
-                <label className="btn-outline h-8 cursor-pointer text-xs">
-                  <Paperclip size={12} /> {t("Choose files")}
-                  <input
-                    type="file"
-                    multiple
-                    className="hidden"
-                    accept={PO_PI_ACCEPT}
-                    onChange={(e) => {
-                      const picked = Array.from(e.target.files ?? []);
-                      e.target.value = "";
-                      const problem = picked.map(poPiFileProblem).find(Boolean);
-                      if (problem) return setErr(problem);
-                      const room = PO_PI_MAX_FILES - attachedCount - files.length;
-                      if (picked.length > room) {
-                        return setErr(t("At most {n} files can be attached.", { n: PO_PI_MAX_FILES }));
-                      }
-                      setErr(null);
-                      setFiles([...files, ...picked]);
-                    }}
-                  />
-                </label>
-              )}
-              <div className="text-[11px] text-brand-muted">
-                {t("Up to {n} files, max {mb} MB each: PDF, JPG, PNG, Word or Excel.", { n: PO_PI_MAX_FILES, mb: PO_PI_MAX_MB })}
               </div>
-            </div>
+            </AttachmentDropArea>
           </div>
-          <p className="text-xs text-brand-muted">
-            {t("COMPANY NAME and HARIOM PERSON are filled in for you.")}
-          </p>
+          <div className="border-t border-brand-border pt-4">
+            {label("Remarks for Accounts")}
+            <textarea className="input mt-1 min-h-[56px]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+          </div>
           {err && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-signal-red">{err}</div>}
         </div>
 

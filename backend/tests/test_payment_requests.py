@@ -162,7 +162,8 @@ class PaymentRequestTests(unittest.TestCase):
         self.assertEqual(pr["customer_name"], "ACME LTD")
         self.assertIn("MS PLATE 10MM", pr["material_description"])
         self.assertEqual(pr["delivery_days"], 5)  # typed value wins over the PO lead time
-        self.assertEqual(pr["requested_by_name"], "Buyer One")  # HARIOM PERSON
+        self.assertEqual(pr["requested_by_name"], "Buyer One")
+        self.assertEqual(pr["hariom_person"], "Buyer One")  # not picked: the person who filled it in
         self.assertIsNotNone(pr["company_name"])
         # Nothing is set on the account side until a person sets it.
         for col in ("gst_status", "sunil_status", "payment_status", "cust_bill_status"):
@@ -451,6 +452,25 @@ class PaymentRequestTests(unittest.TestCase):
             # A normal user can't reach the Account copy of the files.
             self.assertEqual(self.client.get(f"/api/account-workload/requests/{rid}/attachments/{att}/download",
                                              headers=self.user_h).status_code, 403)
+
+    def test_company_and_hariom_person_picked_on_the_form(self):
+        pr = self._create(company_name="HARIOM ENTERPRISES UKD", hariom_person="Harshal Shivalkar", customer_name="SRF-UKD")
+        self.assertEqual((pr["company_name"], pr["hariom_person"], pr["requested_by_name"]),
+                         ("HARIOM ENTERPRISES UKD", "Harshal Shivalkar", "Buyer One"))
+        # Accounts sees the picked HARIOM PERSON, can filter and search by it, and it is in the export.
+        rows = self.client.get("/api/account-workload/requests", headers=self.acc1_h,
+                               params={"requested_by": "Harshal"}).json()["items"]
+        self.assertEqual([r["id"] for r in rows], [pr["id"]])
+        rows = self.client.get("/api/account-workload/requests", headers=self.acc1_h, params={"q": "Shivalkar"}).json()["items"]
+        self.assertEqual([r["id"] for r in rows], [pr["id"]])
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(self.client.get("/api/account-workload/export", headers=self.acc1_h).content))
+        ws = wb.worksheets[0]
+        header = [c.value for c in ws[1]]
+        values = [c.value for c in ws[2]]
+        self.assertEqual(values[header.index("HARIOM PERSON")], "Harshal Shivalkar")
+        self.assertEqual(values[header.index("COMPANY NAME")], "HARIOM ENTERPRISES UKD")
+
 
 
 if __name__ == "__main__":

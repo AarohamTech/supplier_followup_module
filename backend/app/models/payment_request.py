@@ -65,6 +65,9 @@ class PaymentRequest(Base):
     customer_po_no: Mapped[str | None] = mapped_column(String(64), index=True)
     sale_bill_no: Mapped[str | None] = mapped_column(String(64), index=True)
     customer_contact_person: Mapped[str | None] = mapped_column(String(255))
+    # "HARIOM PERSON" picked on the form; blank on older rows (they show
+    # requested_by_name, the person who filled the form in).
+    hariom_person: Mapped[str | None] = mapped_column(String(255), index=True)
     request_remarks: Mapped[str | None] = mapped_column(Text)
     # Optional link to the supplier PO the request was raised from (prefills
     # the form; shown with the PO / PI attachment). Not a sheet column.

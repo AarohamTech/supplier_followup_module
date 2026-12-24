@@ -35,7 +35,7 @@ import {
 
 const PAGE_SIZE = 100;
 // The page polls a cheap change token, and only reloads the sheet when it moves.
-const POLL_MS = 20_000;
+const POLL_MS = 5_000;
 const CUST_BILL_SUGGESTIONS = ["Payment Received", "NOT YET RECEIVED"];
 
 type FilterKey = keyof AccountWorkloadFilters;
@@ -51,7 +51,7 @@ const COLS: Col[] = [
   { field: "requested_amount", label: "AMOUNT", kind: "amount", width: 130, sort: "amount" },
   { field: "material_description", label: "MATERIAL DESCRIPTION", kind: "longtext", width: 260 },
   { field: "delivery_days", label: "DELIVERY TIME (DAYS ONLY)", kind: "days", width: 120 },
-  { field: "requested_by_name", label: "HARIOM PERSON", kind: "readonly", width: 150 },
+  { field: "hariom_person", label: "HARIOM PERSON", kind: "readonly", width: 150 },
   { field: "customer_contact_person", label: "CUSTOMER CONTACT PERSON", kind: "text", width: 170 },
   { field: "customer_name", label: "CUSTOMER NAME", kind: "text", width: 180, sort: "customer" },
   { field: "customer_po_no", label: "CUSTOMER PO NUMBER", kind: "text", width: 150 },
@@ -537,7 +537,7 @@ function SheetCell({ row, col, onSave, onUpload, enabled }: {
       return (
         <div className={pad}>
           <div className="truncate" title={cellText(row, col.field)}>{cellText(row, col.field) || "—"}</div>
-          {col.field === "requested_by_name" && row.requested_by_kind === "employee" && (
+          {col.field === "hariom_person" && row.requested_by_kind === "employee" && (
             <div className="text-[10px] text-brand-muted">{t("Employee portal")}</div>
           )}
         </div>
