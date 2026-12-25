@@ -472,7 +472,9 @@ function RequestForm({ api, initial, onClose, onSaved }: {
   );
 
   return (
-    <div className="modal-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    // A click outside the form does nothing: closing it would lose what was typed.
+    // It closes only with Cancel or after Submit.
+    <div className="modal-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
       <div className="modal-panel flex max-h-[92vh] w-full max-w-2xl flex-col rounded-xl bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="border-b border-brand-border px-5 py-3.5">
           <div className="text-base font-semibold text-brand-dark">
@@ -649,9 +651,7 @@ function RequestForm({ api, initial, onClose, onSaved }: {
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-brand-border px-5 py-3">
           <button className="btn-ghost h-9" onClick={onClose} disabled={busy !== null}>{t("Cancel")}</button>
-          <button className="btn-outline h-9" onClick={() => void save(false)} disabled={busy !== null}>
-            {busy === "draft" && <Loader2 size={14} className="animate-spin" />} {correcting ? t("Save changes") : t("Save draft")}
-          </button>
+          {/* No "Save draft": a request is either sent to Accounts or cancelled. */}
           <button className="btn-primary h-9" onClick={() => void save(true)} disabled={busy !== null}>
             {busy === "submit" ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
             {correcting ? t("Save & resubmit") : t("Submit to Accounts")}
