@@ -1917,4 +1917,28 @@ export async function publicPoAck(token: string, method: "GET" | "POST" = "POST"
   return (await res.json()) as PoAckStatus;
 }
 
+async function publicAckFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}/api/po-ack/${path}`, { cache: "no-store", ...init });
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json()).detail || ""; } catch { /* ignore */ }
+    throw new Error(detail || `${res.status} ${res.statusText}`);
+  }
+  return (await res.json()) as T;
+}
+
+/** The PO's lines + commitment state, from the signed no-login link. */
+export function publicPoAckMaterials(token: string): Promise<PortalPoMaterial[]> {
+  return publicAckFetch<PortalPoMaterial[]>(`${encodeURIComponent(token)}/materials`);
+}
+
+/** Committed dispatch dates from the no-login link → buyer approval requests. */
+export function publicPoAckCommit(token: string, items: PortalCommitmentItem[]): Promise<PortalPoMaterial[]> {
+  return publicAckFetch<PortalPoMaterial[]>(`${encodeURIComponent(token)}/commitments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+}
+
 export default api;

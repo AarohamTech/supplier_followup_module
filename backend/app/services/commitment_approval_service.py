@@ -116,13 +116,18 @@ def submit_from_portal(
     db: Session,
     rec: ProcurementRecord,
     *,
-    user: User,
+    user: Optional[User],
     supplier_id: Optional[int],
     proposed_date: date,
     proposed_qty: Optional[float],
     supplier_status: Optional[str],
     supplier_remark: Optional[str],
+    source: str = "PORTAL",
+    requested_by: Optional[str] = None,
 ) -> CommitmentRequest:
+    """A supplier-entered date → a PENDING request for the buyer to approve.
+    From the portal (`user` = the supplier login) or from the signed no-login
+    link in a follow-up mail (`user` None, source LINK, `requested_by` names it)."""
     rows = history(db, [rec.id])[rec.id]
     st = state_of(rows)
     if st["pending"] is not None:
@@ -135,14 +140,14 @@ def submit_from_portal(
             raise CommitmentError(f"{rec.material_name}: that is already the approved date")
     row = _base_row(rec, rows)
     row.supplier_id = supplier_id
-    row.source = "PORTAL"
+    row.source = source
     row.status = "PENDING"
     row.proposed_date = proposed_date
     row.proposed_qty = proposed_qty
     row.supplier_status = supplier_status or "CONFIRMED"
     row.supplier_remark = remark
-    row.requested_by_user_id = user.id
-    row.requested_by = _actor(user)
+    row.requested_by_user_id = user.id if user is not None else None
+    row.requested_by = requested_by or _actor(user)
     row.requested_at = _now()
     db.add(row)
     db.flush()

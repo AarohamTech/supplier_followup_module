@@ -432,11 +432,31 @@ def submit_commitments(
     counters = _po_group_counters(db, name, supplier_po_no)
     if not counters:
         raise HTTPException(404, "PO not found for your account")
+    return save_commitments(
+        db, name=name, counters=counters, supplier_po_no=supplier_po_no, items=payload.items,
+        user=user, supplier_id=user.supplier_id,
+    )
 
+
+def save_commitments(
+    db: Session,
+    *,
+    name: str | None,
+    counters: list[str],
+    supplier_po_no: str,
+    items: list,
+    user: User | None,
+    supplier_id: int | None,
+    source: str = "PORTAL",
+    requested_by: str | None = None,
+) -> list[PortalPoMaterial]:
+    """Supplier-entered committed dates for one logical PO → approval requests.
+    Shared by the supplier portal and the no-login link in follow-up mails, so
+    both follow the same rules. Returns the PO's lines, refreshed."""
     saved = 0
     errors: list[str] = []
-    hist = commitment_svc.history(db, [i.procurement_record_id for i in payload.items])
-    for item in payload.items:
+    hist = commitment_svc.history(db, [i.procurement_record_id for i in items])
+    for item in items:
         rec = db.get(ProcurementRecord, item.procurement_record_id)
         # Only accept rows that actually belong to this supplier's PO (any
         # counter of the logical vendor PO).
@@ -466,9 +486,10 @@ def submit_commitments(
             # Portal dates no longer apply directly: each becomes a request the
             # buyer approves; approval writes the official commitment.
             commitment_svc.submit_from_portal(
-                db, rec, user=user, supplier_id=user.supplier_id,
+                db, rec, user=user, supplier_id=supplier_id,
                 proposed_date=cdate, proposed_qty=item.commitment_qty,
                 supplier_status=item.supplier_status, supplier_remark=item.supplier_remark,
+                source=source, requested_by=requested_by,
             )
             saved += 1
         except commitment_svc.CommitmentError as e:
@@ -485,7 +506,7 @@ def submit_commitments(
             title=f"Commitment date to approve from {name or 'a supplier'}",
             body=f"PO {supplier_po_no}: {saved} material date(s) waiting for approval",
             link="/commitment-approvals",
-            supplier_id=user.supplier_id,
+            supplier_id=supplier_id,
             supplier_po_no=supplier_po_no,
         )
     commits = _commitments_by_material(db, counters, name)

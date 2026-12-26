@@ -1855,7 +1855,7 @@ export type CommitmentRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "NOT
 export interface PortalCommitmentHistory {
   iteration: number;
   kind: "INITIAL" | "CHANGE";
-  source: "PORTAL" | "EMAIL";
+  source: "PORTAL" | "EMAIL" | "LINK";
   proposed_date: string;
   previous_date?: string | null;
   moved_days?: number | null;
@@ -1881,7 +1881,7 @@ export interface CommitmentRequest {
   need_date?: string | null;
   iteration: number;
   kind: "INITIAL" | "CHANGE";
-  source: "PORTAL" | "EMAIL";
+  source: "PORTAL" | "EMAIL" | "LINK";
   proposed_date: string;
   proposed_qty?: number | null;
   supplier_status?: string | null;

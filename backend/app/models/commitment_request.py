@@ -19,7 +19,7 @@ from ..database import Base
 
 REQUEST_STATUSES = ("PENDING", "APPROVED", "REJECTED", "NOT_APPLIED")
 REQUEST_KINDS = ("INITIAL", "CHANGE")
-REQUEST_SOURCES = ("PORTAL", "EMAIL")
+REQUEST_SOURCES = ("PORTAL", "EMAIL", "LINK")  # LINK = the no-login page from the follow-up mail
 
 
 class CommitmentRequest(Base):

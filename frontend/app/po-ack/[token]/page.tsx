@@ -6,12 +6,15 @@
 // press "Acknowledge PO" to record it (mail link scanners open links too, and
 // must not create false acknowledgements). Opening it again shows when.
 // English / Marathi switch in the card header (same saved choice as the portal).
+// Below it the supplier can also enter committed dispatch dates per material
+// (PublicCommitDates) — sent to the buyer for approval, like the portal.
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Loader2 } from "@/components/icons";
 
 import { LogoLockup } from "@/components/brand/Logo";
+import PublicCommitDates from "@/components/portal/PublicCommitDates";
 import { publicPoAck } from "@/lib/api";
 import { fmtAckTime } from "@/lib/format";
 import { LanguageToggle, useErrorText, useT } from "@/lib/i18n";
@@ -59,7 +62,7 @@ export default function PoAckPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-brand-surface px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-brand-border bg-card p-6 shadow-sm">
+      <div className="w-full max-w-2xl rounded-2xl border border-brand-border bg-card p-6 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <LogoLockup subtitle={t("Purchase order acknowledgement")} />
           <LanguageToggle />
@@ -126,12 +129,15 @@ export default function PoAckPage() {
                 </p>
                 <p className="mt-3 text-xs text-brand-muted">
                   {t(
-                    "Acknowledging confirms you received the order. Please still enter committed dispatch dates in the supplier portal.",
+                    "Acknowledging confirms you received the order. Please also enter committed dispatch dates below.",
                   )}
                 </p>
               </div>
             </div>
           )}
+
+          {/* Dates can be entered before or after acknowledging. */}
+          {state && !error && <PublicCommitDates token={token} />}
         </div>
       </div>
     </div>

@@ -160,7 +160,9 @@ def _po_body_html(
 
     # New flow: instead of asking the supplier to reply with a table, send them
     # to the portal commitment form via a clear call-to-action button.
-    commit_url = _portal_po_url(group.get("supplier_po_no"))
+    # Prefer the signed no-login page (set by the caller); else the portal.
+    commit_url = group.get("commit_url") or _portal_po_url(group.get("supplier_po_no"))
+    no_login = bool(group.get("commit_url"))
     if commit_url:
         reply_block = (
             "<div style=\"margin:18px 0 4px;text-align:center;\">"
@@ -168,8 +170,13 @@ def _po_body_html(
             "color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:8px;"
             "font-weight:700;font-size:14px;\">Provide / update commitment dates</a>"
             "<p style=\"font-size:12px;color:#475569;margin:8px 0 0;\">"
-            "Open the secure supplier portal to enter a committed dispatch date for "
-            "each material on this PO.</p></div>"
+            + (
+                "Enter a committed dispatch date for each material on this PO — "
+                "no login needed.</p></div>"
+                if no_login else
+                "Open the secure supplier portal to enter a committed dispatch date for "
+                "each material on this PO.</p></div>"
+            )
         )
     else:
         reply_block = (
@@ -552,6 +559,7 @@ def create_po_followup_mail(
     from . import po_ack_service
 
     group["ack_url"] = po_ack_service.ack_url_for_group(db, group)
+    group["commit_url"] = po_ack_service.commit_url_for_group(group)
     body_html = _po_body_html(group, table_html, reply_table_html)
 
     anchor_id = group["anchor_record_id"]
@@ -585,6 +593,11 @@ def create_po_followup_mail(
         body_plain = (
             f"{(body_plain or '').rstrip()}\n\n"
             f"Please acknowledge receipt of this PO (one click):\n{group['ack_url']}"
+        )
+    if group.get("commit_url") and group["commit_url"] not in (body_plain or ""):
+        body_plain = (
+            f"{(body_plain or '').rstrip()}\n\n"
+            f"Enter committed dispatch dates (no login needed):\n{group['commit_url']}"
         )
 
     history = MailHistory(

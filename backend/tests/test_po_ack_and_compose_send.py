@@ -380,5 +380,97 @@ class PoAckPublicRouteTests(unittest.TestCase):
         engine.dispose()
 
 
+class PoAckCommitmentLinkTests(unittest.TestCase):
+    """Committed dispatch dates entered on the no-login acknowledgement page."""
+
+    def setUp(self):
+        from app.routers import po_ack
+
+        self.po_ack = po_ack
+        self.engine = create_engine("sqlite:///:memory:", future=True,
+                                    connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(bind=self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, expire_on_commit=False)
+        db = self.Session()
+        self.recs = _seed_po(db)["recs"]
+        rec = self.recs[0]
+        self.tok = po_ack_service.make_token(supplier_name=rec.supplier_name,
+                                             supplier_po_no=rec.supplier_po_no,
+                                             po_ref=rec.po_short_ref, record_id=rec.id)
+        db.close()
+        self.patch = patch.object(po_ack, "SessionLocal", self.Session)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.engine.dispose()
+
+    def test_materials_lists_only_this_suppliers_lines(self):
+        rows = self.po_ack.public_materials(self.tok)
+        names = {r.material_name for r in rows}
+        self.assertIn("Bolt M8", names)
+        self.assertNotIn("Washer", names)  # other supplier on the same counter
+
+    def test_dates_become_pending_requests_from_the_link(self):
+        from app.models.commitment_request import CommitmentRequest
+        from app.schemas.portal import PortalCommitmentItem, PortalCommitmentSubmit
+
+        own, other = self.recs[0], self.recs[2]
+        payload = PortalCommitmentSubmit(items=[
+            PortalCommitmentItem(procurement_record_id=own.id, commitment_date="2027-01-15",
+                                 supplier_remark="ready by mid Jan"),
+            # Another supplier's line in the body is ignored, not saved.
+            PortalCommitmentItem(procurement_record_id=other.id, commitment_date="2027-01-20"),
+        ])
+        rows = self.po_ack.public_commitments(self.tok, payload)
+        db = self.Session()
+        reqs = db.scalars(select(CommitmentRequest)).all()
+        db.close()
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(reqs[0].procurement_record_id, own.id)
+        self.assertEqual((reqs[0].status, reqs[0].source), ("PENDING", "LINK"))
+        self.assertIsNone(reqs[0].requested_by_user_id)
+        self.assertIn("email link", reqs[0].requested_by)
+        bolt = next(r for r in rows if r.procurement_record_id == own.id)
+        self.assertEqual(bolt.approval_state, "PENDING")
+        # Sending the same date again does not create a second request.
+        self.po_ack.public_commitments(self.tok, payload)
+        db = self.Session()
+        self.assertEqual(len(db.scalars(select(CommitmentRequest)).all()), 1)
+        db.close()
+
+    def test_bad_token_is_refused(self):
+        from app.schemas.portal import PortalCommitmentSubmit
+
+        with self.assertRaises(HTTPException) as ctx:
+            self.po_ack.public_commitments(self.tok[:-3] + "zzz", PortalCommitmentSubmit(items=[]))
+        self.assertEqual(ctx.exception.status_code, 404)
+        with self.assertRaises(HTTPException):
+            self.po_ack.public_materials("not-a-token")
+
+    def test_commit_link_survives_acknowledgement(self):
+        group = {"supplier_name": "Vedant Tools Pvt Ltd", "supplier_po_no": "000449",
+                 "po_ref": "2627-001703", "anchor_record_id": self.recs[0].id}
+        with patch.object(po_ack_service.settings, "APP_BASE_URL", "https://h.example"):
+            url = po_ack_service.commit_url_for_group(group)
+        self.assertTrue(url.startswith("https://h.example/po-ack/"))
+        self.assertTrue(url.endswith("#dates"))
+
+    def test_mail_dates_button_opens_the_no_login_page(self):
+        from app.services import po_followup_mail_service as pfm
+
+        base = {"supplier_name": "Vedant Tools Pvt Ltd", "supplier_po_no": "000449",
+                "po_ref": "2627-001703", "overall_signal": "RED", "material_count": 1}
+        link = "https://h.example/po-ack/abc.def#dates"
+        html = pfm._po_body_html({**base, "commit_url": link}, "<table></table>", "")
+        self.assertIn(link, html)
+        self.assertIn("no login needed", html)
+        # Without a signed link the button still falls back to the portal.
+        with patch.object(pfm.settings, "APP_BASE_URL", "https://h.example"):
+            html = pfm._po_body_html(base, "<table></table>", "")
+        self.assertIn("https://h.example/portal/pos/000449", html)
+        self.assertIn("secure supplier portal", html)
+
+
 if __name__ == "__main__":
     unittest.main()

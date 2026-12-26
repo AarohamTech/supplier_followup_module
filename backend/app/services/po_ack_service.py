@@ -244,6 +244,26 @@ def ack_out(row: PoAcknowledgement | None) -> dict[str, Any]:
 
 
 # ── follow-up mail link ──────────────────────────────────────────────────────
+def commit_url_for_group(group: dict[str, Any]) -> str | None:
+    """Signed no-login link where the supplier enters committed dispatch dates
+    (the same page as the acknowledgement). Unlike the ack link it is kept
+    after the PO is acknowledged. None without a supplier / APP_BASE_URL."""
+    try:
+        name = group.get("supplier_name")
+        po_no = group.get("supplier_po_no")
+        ref = group.get("po_ref")
+        if not supplier_key(name) or not po_key(po_no, ref):
+            return None
+        url = ack_url(make_token(
+            supplier_name=name, supplier_po_no=po_no, po_ref=ref,
+            record_id=group.get("anchor_record_id"),
+        ))
+        return f"{url}#dates" if url else None
+    except Exception:  # noqa: BLE001 — a missing link must never block a follow-up
+        log.exception("Could not build PO commitment link")
+        return None
+
+
 def ack_url_for_group(db: Session, group: dict[str, Any]) -> str | None:
     """Signed ack link for a PO follow-up group, or None when the PO is already
     acknowledged, has no supplier, or no APP_BASE_URL is configured. Never raises."""

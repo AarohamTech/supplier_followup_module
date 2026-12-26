@@ -3,6 +3,9 @@
 Public (no login) — the signed link in PO follow-up mails:
   GET  /api/po-ack/{token}   → PO + acknowledgement status (read-only)
   POST /api/po-ack/{token}   → record the acknowledgement (idempotent)
+  GET  /api/po-ack/{token}/materials    → the PO's lines + commitment state
+  POST /api/po-ack/{token}/commitments  → committed dispatch dates, sent to the
+                                          buyer for approval (same rules as the portal)
 
 The company schema comes from the signed token, never from a session, so these
 routes work for a supplier who has never logged in.
@@ -22,6 +25,8 @@ from ..core.deps import get_current_supplier
 from ..core.tenant import use_company
 from ..database import SessionLocal, get_db
 from ..models.user import User
+from ..schemas.portal import PortalCommitmentSubmit, PortalPoMaterial
+from ..services import communication_message_service as msg_service
 from ..services import po_ack_service
 
 public_router = APIRouter(prefix="/api/po-ack", tags=["po-ack"])
@@ -75,6 +80,65 @@ def public_acknowledge(token: str, request: Request) -> dict[str, Any]:
     if not out["found"]:
         raise HTTPException(404, "This purchase order could not be found.")
     return out
+
+
+def _token_po(db: Session, token: str) -> tuple[str, str, list[str]]:
+    """(supplier name, counter, every counter of the logical PO) for a signed
+    link: only that supplier's own PO, whatever is sent in the body."""
+    from .portal import _po_group_counters
+
+    data = po_ack_service.verify_token(token)
+    anchor, _records, _ref = po_ack_service.resolve_po(
+        db,
+        supplier_name=str(data["n"]),
+        supplier_po_no=str(data.get("p") or "") or None,
+        po_ref=str(data.get("r") or "") or None,
+        record_id=data.get("i") if isinstance(data.get("i"), int) else None,
+    )
+    if anchor is None or not anchor.supplier_po_no:
+        raise HTTPException(404, "This purchase order could not be found.")
+    name = anchor.supplier_name or str(data["n"])
+    counters = _po_group_counters(db, name, anchor.supplier_po_no)
+    if not counters:
+        raise HTTPException(404, "This purchase order could not be found.")
+    return name, anchor.supplier_po_no, counters
+
+
+@public_router.get("/{token}/materials", response_model=list[PortalPoMaterial])
+def public_materials(token: str) -> list[PortalPoMaterial]:
+    from .portal import _commitments_by_material, _materials_with_approval, _po_lines
+
+    schema = _schema_or_404(token)
+    with use_company(schema):
+        db = SessionLocal()
+        try:
+            name, _counter, counters = _token_po(db, token)
+            rows = _po_lines(db, name, counters)
+            commits = _commitments_by_material(db, counters, name)
+            return _materials_with_approval(db, rows, commits)
+        finally:
+            db.close()
+
+
+@public_router.post("/{token}/commitments", response_model=list[PortalPoMaterial])
+def public_commitments(token: str, payload: PortalCommitmentSubmit) -> list[PortalPoMaterial]:
+    """Committed dispatch dates from the no-login link. Each changed date becomes
+    a PENDING request the buyer approves, exactly like the supplier portal."""
+    from .portal import save_commitments
+
+    schema = _schema_or_404(token)
+    with use_company(schema):
+        db = SessionLocal()
+        try:
+            name, counter, counters = _token_po(db, token)
+            return save_commitments(
+                db, name=name, counters=counters, supplier_po_no=counter,
+                items=payload.items, user=None,
+                supplier_id=msg_service.resolve_supplier_id_by_name(db, name),
+                source="LINK", requested_by=f"{name} (email link)"[:200],
+            )
+        finally:
+            db.close()
 
 
 def _owned_po(db: Session, user: User, supplier_po_no: str):

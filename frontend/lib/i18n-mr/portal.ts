@@ -239,6 +239,17 @@ export const MR_PORTAL: Record<string, string> = {
     "{po} ची पोचपावती {when} रोजी आधीच दिली आहे. आणखी काही करण्याची गरज नाही.",
   "Acknowledging confirms you received the order. Please still enter committed dispatch dates in the supplier portal.":
     "पोचपावती दिल्याने ऑर्डर मिळाल्याची पुष्टी होते. तरीही कृपया पुरवठादार पोर्टलमध्ये डिस्पॅचच्या वचन दिलेल्या तारखा भरा.",
+  "Acknowledging confirms you received the order. Please also enter committed dispatch dates below.":
+    "पोचपावती दिल्याने ऑर्डर मिळाल्याची पुष्टी होते. कृपया खाली डिस्पॅचच्या वचन दिलेल्या तारखाही भरा.",
+  "Committed dispatch dates": "डिस्पॅचच्या वचन दिलेल्या तारखा",
+  "Committed dispatch date": "डिस्पॅचची वचन दिलेली तारीख",
+  "Enter the date you will dispatch each material. Your buyer approves each date; an approved date is then fixed.":
+    "प्रत्येक मटेरियल कोणत्या तारखेला डिस्पॅच कराल ती भरा. तुमचा खरेदीदार प्रत्येक तारीख मंजूर करतो; मंजूर तारीख नंतर निश्चित होते.",
+  "No open materials on this order.": "या ऑर्डरवर कोणतेही बाकी मटेरियल नाही.",
+  "Pending qty": "बाकी प्रमाण",
+  "Due": "देय",
+  "Enter a committed dispatch date for at least one material.": "किमान एका मटेरियलसाठी डिस्पॅचची तारीख भरा.",
+  "From email link": "ईमेल लिंकवरून",
 
   // Dashboard and task agenda (supplier redesign).
   "Needs your attention": "तुमच्याकडून लक्ष हवे",

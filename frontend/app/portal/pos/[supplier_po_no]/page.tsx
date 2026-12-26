@@ -76,6 +76,7 @@ function CommitmentTimeline({ items, lang, t }: { items: PortalCommitmentHistory
               )}
               <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>{t(st.label)}</span>
               {h.source === "EMAIL" && <span className="text-xs text-brand-muted">{t("From email")}</span>}
+              {h.source === "LINK" && <span className="text-xs text-brand-muted">{t("From email link")}</span>}
             </div>
             <div className="mt-0.5 text-xs text-brand-muted">
               {t("Sent {date}", { date: fmtDate(h.requested_at, lang) })}
