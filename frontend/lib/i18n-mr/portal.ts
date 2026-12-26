@@ -250,6 +250,25 @@ export const MR_PORTAL: Record<string, string> = {
   "Due": "देय",
   "Enter a committed dispatch date for at least one material.": "किमान एका मटेरियलसाठी डिस्पॅचची तारीख भरा.",
   "From email link": "ईमेल लिंकवरून",
+  "Acknowledge the PO above first. Then the material list opens here to enter committed dispatch dates.":
+    "आधी वरती PO ची पोचपावती द्या. मग इथे मटेरियलची यादी उघडेल आणि डिस्पॅचच्या तारखा भरता येतील.",
+  "Sr": "अ.क्र.",
+  "CRM No": "CRM क्र.",
+  "Ordered": "ऑर्डर प्रमाण",
+  "Rate": "दर",
+  "Due date": "देय तारीख",
+  "Commitment date": "वचन दिलेली तारीख",
+  "Note": "टीप",
+  "Not accepted": "स्वीकारली नाही",
+  "Can you dispatch by {date}?": "तुम्ही {date} पर्यंत डिस्पॅच करू शकाल का?",
+  "Confirm {date}": "{date} निश्चित करा",
+  "Yes": "हो",
+  "No": "नाही",
+  "Back": "मागे",
+  "Reason (required)": "कारण (आवश्यक)",
+  "Give the earliest date you can, and the reason.": "तुम्ही देऊ शकता ती सर्वात लवकरची तारीख आणि कारण द्या.",
+  "Thank you — the date is confirmed and fixed. Your buyer has been told.":
+    "धन्यवाद — तारीख निश्चित झाली. तुमच्या खरेदीदाराला कळवले आहे.",
 
   // Dashboard and task agenda (supplier redesign).
   "Needs your attention": "तुमच्याकडून लक्ष हवे",

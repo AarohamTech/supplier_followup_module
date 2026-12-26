@@ -385,6 +385,7 @@ def _material_out(r: ProcurementRecord, c: SupplierMaterialCommitment | None, re
         uom=r.uom,
         qty=float(r.qty) if r.qty is not None else None,
         **line_quantities(r),
+        rate=float(r.rate) if r.rate is not None else None,
         receipt_status=r.receipt_status,
         po_date=_as_dt(r.supplier_date or r.po_date),
         shipment_date=r.shipment_date,
@@ -403,6 +404,10 @@ def _with_approval(m: PortalPoMaterial, reqs: list) -> PortalPoMaterial:
     m.frozen = st["frozen"]
     m.pending_date = st["pending"].proposed_date if st["pending"] is not None else None
     m.last_rejection_reason = st["last_rejected"].decision_reason if st["last_rejected"] is not None else None
+    m.asked_date = (
+        st["last_rejected"].asked_date
+        if st["last_rejected"] is not None and st["state"] == "REJECTED" else None
+    )
     m.history = [
         PortalCommitmentHistory(
             iteration=q.iteration, kind=q.kind, source=q.source,

@@ -62,6 +62,7 @@ export default function CommitmentApprovals({ scope }: { scope: Scope }) {
   const [busy, setBusy] = useState<number | "bulk" | null>(null);
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  const [askedDate, setAskedDate] = useState("");
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
 
   // Debounce the search box.
@@ -118,11 +119,17 @@ export default function CommitmentApprovals({ scope }: { scope: Scope }) {
     if (!reason.trim()) return;
     setBusy(id);
     try {
-      const res = await api.rejectCommitment(id, reason.trim(), scope);
+      const res = await api.rejectCommitment(id, reason.trim(), scope, askedDate || null);
       if (res.errors.length) setToast({ text: res.errors.join("; "), bad: true });
-      else setToast({ text: "Date rejected. The supplier can send a new one" });
+      else
+        setToast({
+          text: askedDate
+            ? "Date rejected. The supplier was asked to answer Yes or No to your date"
+            : "Date rejected. The supplier can send a new one",
+        });
       setRejecting(null);
       setReason("");
+      setAskedDate("");
       await load();
     } catch (e) {
       setToast({ text: e instanceof Error ? e.message : "Reject failed", bad: true });
@@ -341,6 +348,9 @@ export default function CommitmentApprovals({ scope }: { scope: Scope }) {
                                 “{r.decision_reason}”
                               </span>
                             )}
+                            {r.asked_date && (
+                              <span className="text-xs font-semibold text-brand-dark">Asked for {fmt(r.asked_date)}</span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -358,6 +368,18 @@ export default function CommitmentApprovals({ scope }: { scope: Scope }) {
                               aria-label="Reason for rejecting"
                               className="input min-h-[64px] flex-1 resize-y py-2"
                             />
+                            {/* Optional: the date we need. The supplier then only answers Yes / No. */}
+                            <label className="flex flex-col text-xs font-medium text-brand-muted">
+                              Date we need (optional)
+                              <input
+                                type="date"
+                                value={askedDate}
+                                min={new Date().toISOString().slice(0, 10)}
+                                onChange={(e) => setAskedDate(e.target.value)}
+                                aria-label="Date we need"
+                                className="input mt-1 h-10 py-1.5"
+                              />
+                            </label>
                             <button
                               onClick={() => void reject(r.id)}
                               disabled={!reason.trim() || busy != null}

@@ -62,7 +62,7 @@ export default function PoAckPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-brand-surface px-4 py-10">
-      <div className="w-full max-w-2xl rounded-2xl border border-brand-border bg-card p-6 shadow-sm">
+      <div className="w-full max-w-5xl rounded-2xl border border-brand-border bg-card p-6 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <LogoLockup subtitle={t("Purchase order acknowledgement")} />
           <LanguageToggle />
@@ -136,8 +136,8 @@ export default function PoAckPage() {
             </div>
           )}
 
-          {/* Dates can be entered before or after acknowledging. */}
-          {state && !error && <PublicCommitDates token={token} />}
+          {/* The date table opens once the PO is acknowledged. */}
+          {state && !error && <PublicCommitDates token={token} acknowledged={state.acknowledged} />}
         </div>
       </div>
     </div>

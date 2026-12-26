@@ -185,6 +185,13 @@ def record_email_not_applied(
 def approve(db: Session, req: CommitmentRequest, *, user: User) -> CommitmentRequest:
     if req.status != "PENDING":
         raise CommitmentError("Only a pending request can be approved")
+    return _apply_approval(db, req, decided_by=_actor(user), decided_by_user_id=user.id)
+
+
+def _apply_approval(
+    db: Session, req: CommitmentRequest, *, decided_by: Optional[str], decided_by_user_id: Optional[int],
+) -> CommitmentRequest:
+    """Write the official commitment for an approved request and freeze it."""
     rec = db.get(ProcurementRecord, req.procurement_record_id)
     if rec is None:
         raise CommitmentError("The PO line no longer exists")
@@ -205,23 +212,54 @@ def approve(db: Session, req: CommitmentRequest, *, user: User) -> CommitmentReq
     )
     rec.commitment_date = req.proposed_date
     req.status = "APPROVED"
-    req.decided_by_user_id = user.id
-    req.decided_by = _actor(user)
+    req.decided_by_user_id = decided_by_user_id
+    req.decided_by = decided_by
     req.decided_at = _now()
     db.flush()
     return req
 
 
-def reject(db: Session, req: CommitmentRequest, *, user: User, reason: str) -> CommitmentRequest:
+def reject(
+    db: Session, req: CommitmentRequest, *, user: User, reason: str, asked_date: Optional[date] = None,
+) -> CommitmentRequest:
     if req.status != "PENDING":
         raise CommitmentError("Only a pending request can be rejected")
     reason = (reason or "").strip()
     if not reason:
         raise CommitmentError("A reason is required to reject")
+    if asked_date is not None and asked_date < date.today():
+        raise CommitmentError("The date you need cannot be in the past")
     req.status = "REJECTED"
     req.decision_reason = reason[:2000]
+    req.asked_date = asked_date
     req.decided_by_user_id = user.id
     req.decided_by = _actor(user)
     req.decided_at = _now()
     db.flush()
     return req
+
+
+def accept_asked_date(
+    db: Session, rec: ProcurementRecord, *, supplier_id: Optional[int], requested_by: Optional[str],
+) -> CommitmentRequest:
+    """The supplier answered YES to the date the buyer asked for on a rejection:
+    record it and approve it at once (the buyer already chose that date)."""
+    rows = history(db, [rec.id])[rec.id]
+    st = state_of(rows)
+    rejected = st["last_rejected"]
+    if st["state"] != "REJECTED" or rejected is None or rejected.asked_date is None:
+        raise CommitmentError("There is no date waiting for your answer on this material")
+    row = _base_row(rec, rows)
+    row.supplier_id = supplier_id
+    row.source = "LINK"
+    row.proposed_date = rejected.asked_date
+    row.supplier_status = "CONFIRMED"
+    row.supplier_remark = "Accepted the date asked by the buyer"
+    row.requested_by = requested_by
+    row.requested_at = _now()
+    row.status = "PENDING"
+    db.add(row)
+    db.flush()
+    return _apply_approval(
+        db, row, decided_by=rejected.decided_by, decided_by_user_id=rejected.decided_by_user_id,
+    )

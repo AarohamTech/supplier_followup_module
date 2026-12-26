@@ -6,6 +6,8 @@ Public (no login) — the signed link in PO follow-up mails:
   GET  /api/po-ack/{token}/materials    → the PO's lines + commitment state
   POST /api/po-ack/{token}/commitments  → committed dispatch dates, sent to the
                                           buyer for approval (same rules as the portal)
+  POST /api/po-ack/{token}/accept-date  → YES to the date the buyer asked for on a
+                                          rejection (approved at once)
 
 The company schema comes from the signed token, never from a session, so these
 routes work for a supplier who has never logged in.
@@ -19,14 +21,19 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core.deps import get_current_supplier
 from ..core.tenant import use_company
 from ..database import SessionLocal, get_db
+from ..models.communication_task import CommunicationTask
+from ..models.procurement import ProcurementRecord
 from ..models.user import User
 from ..schemas.portal import PortalCommitmentSubmit, PortalPoMaterial
+from ..services import commitment_approval_service as commitment_svc
 from ..services import communication_message_service as msg_service
+from ..services import notification_service as notif
 from ..services import po_ack_service
 
 public_router = APIRouter(prefix="/api/po-ack", tags=["po-ack"])
@@ -131,12 +138,71 @@ def public_commitments(token: str, payload: PortalCommitmentSubmit) -> list[Port
         db = SessionLocal()
         try:
             name, counter, counters = _token_po(db, token)
+            if not po_ack_service.status_by_token(db, token).get("acknowledged"):
+                raise HTTPException(409, "Please acknowledge the PO first, then enter the dates.")
             return save_commitments(
                 db, name=name, counters=counters, supplier_po_no=counter,
                 items=payload.items, user=None,
                 supplier_id=msg_service.resolve_supplier_id_by_name(db, name),
                 source="LINK", requested_by=f"{name} (email link)"[:200],
             )
+        finally:
+            db.close()
+
+
+class AcceptDateIn(BaseModel):
+    procurement_record_id: int
+
+
+@public_router.post("/{token}/accept-date", response_model=list[PortalPoMaterial])
+def public_accept_date(token: str, payload: AcceptDateIn) -> list[PortalPoMaterial]:
+    """YES: the supplier can dispatch by the date the buyer asked for when
+    rejecting. Saved and approved at once — nothing else to fill in."""
+    from .portal import _commitments_by_material, _materials_with_approval, _po_lines
+
+    schema = _schema_or_404(token)
+    with use_company(schema):
+        db = SessionLocal()
+        try:
+            name, counter, counters = _token_po(db, token)
+            if not po_ack_service.status_by_token(db, token).get("acknowledged"):
+                raise HTTPException(409, "Please acknowledge the PO first.")
+            rec = db.get(ProcurementRecord, payload.procurement_record_id)
+            if (
+                rec is None
+                or rec.supplier_po_no not in counters
+                or (rec.supplier_name or "").upper() != (name or "").upper()
+            ):
+                raise HTTPException(404, "This material is not on your PO.")
+            try:
+                req = commitment_svc.accept_asked_date(
+                    db, rec,
+                    supplier_id=msg_service.resolve_supplier_id_by_name(db, name),
+                    requested_by=f"{name} (email link)"[:200],
+                )
+            except commitment_svc.CommitmentError as e:
+                db.rollback()
+                raise HTTPException(400, str(e))
+            # The buyer's "Date rejected — call the supplier" task is answered.
+            for task in db.query(CommunicationTask).filter(
+                CommunicationTask.procurement_record_id == rec.id,
+                CommunicationTask.title.like("Date rejected:%"),
+                CommunicationTask.status != "DONE",
+            ):
+                task.status = "DONE"
+            db.commit()
+            notif.safe(
+                notif.notify_po_owners, db,
+                type="COMMITMENT_APPROVAL",
+                title=f"{name} accepted the date you asked for",
+                body=f"PO {rec.po_short_ref or counter}: {rec.material_name} — {req.proposed_date:%d %b %Y} (approved)",
+                link="/commitment-approvals",
+                supplier_id=req.supplier_id,
+                supplier_po_no=counter,
+            )
+            rows = _po_lines(db, name, counters)
+            commits = _commitments_by_material(db, counters, name)
+            return _materials_with_approval(db, rows, commits)
         finally:
             db.close()
 

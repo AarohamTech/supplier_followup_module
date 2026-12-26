@@ -32,6 +32,7 @@ class CommitmentRequestOut(BaseModel):
     decided_by: Optional[str] = None
     decided_at: Optional[datetime] = None
     decision_reason: Optional[str] = None
+    asked_date: Optional[date] = None        # "date we need", given on a rejection
     # Derived: days the date moved vs the last approved one, and vs the need date.
     moved_days: Optional[int] = None
     late_days: Optional[int] = None
@@ -48,6 +49,8 @@ class CommitmentApproveIn(BaseModel):
 
 class CommitmentRejectIn(BaseModel):
     reason: str
+    # Optional "date we need": the supplier then just answers Yes / No.
+    asked_date: Optional[date] = None
 
 
 class CommitmentDecisionResult(BaseModel):

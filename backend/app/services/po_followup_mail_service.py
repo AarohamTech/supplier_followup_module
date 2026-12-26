@@ -200,6 +200,26 @@ def _po_body_html(
         "One click — no login needed.</p></div>"
     ) if ack_url else ""
 
+    # Dates our team rejected, with the reason, so the supplier sends a new one.
+    rejected = group.get("rejected_lines") or []
+    reject_block = (
+        "<div style=\"margin:0 0 16px;padding:12px 14px;border:1px solid #fecaca;"
+        "background:#fef2f2;border-radius:8px;\">"
+        "<p style=\"margin:0 0 6px;font-size:13px;font-weight:700;color:#991b1b;\">"
+        "Committed date not accepted — please send a new date</p>"
+        "<ul style=\"margin:0;padding-left:18px;font-size:13px;color:#7f1d1d;\">"
+        + "".join(
+            f"<li><b>{escape(str(r.get('material_name') or ''))}</b>: "
+            f"{escape(str(_fmt_date(r.get('proposed_date')) or ''))} — "
+            f"{escape(str(r.get('reason') or ''))}"
+            + (f" — <b>we need it by {escape(str(_fmt_date(r.get('asked_date')) or ''))}</b>"
+               if r.get("asked_date") else "")
+            + "</li>"
+            for r in rejected
+        )
+        + "</ul></div>"
+    ) if rejected else ""
+
     inner = (
         brand_email.header_html("Procurement Follow-up")
         + "<div style=\"padding:20px;color:#1f2937;font-size:13px;line-height:1.5;\">"
@@ -213,6 +233,7 @@ def _po_body_html(
             )
         )
         + ack_block
+        + reject_block
         +
         # PO summary card
         "<table role=\"presentation\" style=\"border-collapse:collapse;width:100%;margin:0 0 16px;\">"
@@ -560,6 +581,7 @@ def create_po_followup_mail(
 
     group["ack_url"] = po_ack_service.ack_url_for_group(db, group)
     group["commit_url"] = po_ack_service.commit_url_for_group(group)
+    group["rejected_lines"] = _rejected_lines(db, group.get("procurement_record_ids") or [])
     body_html = _po_body_html(group, table_html, reply_table_html)
 
     anchor_id = group["anchor_record_id"]
@@ -767,6 +789,41 @@ def _group_has_supplier_visible_line(db: Session, group: dict[str, Any]) -> bool
     return False
 
 
+def _rejected_lines(db: Session, record_ids: list[int]) -> list[dict[str, Any]]:
+    """Lines whose latest committed date our team rejected (no new date sent
+    since): material, the rejected date and the reason, for the follow-up mail."""
+    from . import commitment_approval_service as commitment_svc
+
+    out: list[dict[str, Any]] = []
+    try:
+        for rows in commitment_svc.history(db, record_ids).values():
+            rej = commitment_svc.state_of(rows)["last_rejected"]
+            if rej is not None and commitment_svc.state_of(rows)["state"] == "REJECTED":
+                out.append({"material_name": rej.material_name, "proposed_date": rej.proposed_date,
+                            "reason": rej.decision_reason, "asked_date": rej.asked_date})
+    except Exception:  # noqa: BLE001 — never block a follow-up
+        log.exception("Could not read rejected commitment dates")
+    return out
+
+
+def _waiting_or_committed(db: Session, materials: list[dict[str, Any]], record_ids: list[int]) -> bool:
+    """True when every material has either an approved commitment date or a
+    date waiting for our approval — nothing left to ask the supplier for."""
+    from . import commitment_approval_service as commitment_svc
+
+    if not materials:
+        return False
+    hist = commitment_svc.history(db, record_ids)
+    pending = {rid for rid, rows in hist.items() if commitment_svc.state_of(rows)["pending"] is not None}
+    for m in materials:
+        if (m.get("commitment") or {}).get("commitment_date"):
+            continue
+        if m.get("procurement_record_id") in pending:
+            continue
+        return False
+    return True
+
+
 def _record_due_for_auto_mail(rec: ProcurementRecord, now: datetime) -> bool:
     # Closed (delisted / fully received / cancelled / closed status) or
     # cancel-pending lines are done — never chase the supplier for them.
@@ -907,6 +964,20 @@ def queue_due_po_followups(
                 "mail_type": mail_type,
                 "overall_signal": group.get("overall_signal"),
                 "skipped_reason": "Commitment date captured — follow-up stopped",
+            })
+            continue
+        # Paused, not stopped: the supplier has sent a date for every material
+        # still missing one, and it waits for OUR approval — don't chase them
+        # meanwhile. A rejection (or no answer) makes the PO due again.
+        if _waiting_or_committed(db, materials, group.get("procurement_record_ids") or []):
+            skipped += 1
+            results.append({
+                "created": False,
+                "supplier_name": group.get("supplier_name"),
+                "supplier_po_no": group.get("supplier_po_no"),
+                "mail_type": mail_type,
+                "overall_signal": group.get("overall_signal"),
+                "skipped_reason": "Dates waiting for buyer approval — follow-up paused",
             })
             continue
 

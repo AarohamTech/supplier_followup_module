@@ -1238,10 +1238,10 @@ export const api = {
       `${scope === "employee" ? "/api/eportal" : "/api"}/commitment-approvals/approve`,
       { method: "POST", body: JSON.stringify({ ids }) },
     ),
-  rejectCommitment: (id: number, reason: string, scope: "staff" | "employee" = "staff") =>
+  rejectCommitment: (id: number, reason: string, scope: "staff" | "employee" = "staff", askedDate?: string | null) =>
     http<CommitmentDecisionResult>(
       `${scope === "employee" ? "/api/eportal" : "/api"}/commitment-approvals/${id}/reject`,
-      { method: "POST", body: JSON.stringify({ reason }) },
+      { method: "POST", body: JSON.stringify({ reason, asked_date: askedDate || null }) },
     ),
 
   // PO release gate (staff app or employee portal).
@@ -1930,6 +1930,15 @@ async function publicAckFetch<T>(path: string, init?: RequestInit): Promise<T> {
 /** The PO's lines + commitment state, from the signed no-login link. */
 export function publicPoAckMaterials(token: string): Promise<PortalPoMaterial[]> {
   return publicAckFetch<PortalPoMaterial[]>(`${encodeURIComponent(token)}/materials`);
+}
+
+/** YES to the date the buyer asked for on a rejection (approved at once). */
+export function publicPoAckAcceptDate(token: string, procurementRecordId: number): Promise<PortalPoMaterial[]> {
+  return publicAckFetch<PortalPoMaterial[]>(`${encodeURIComponent(token)}/accept-date`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ procurement_record_id: procurementRecordId }),
+  });
 }
 
 /** Committed dispatch dates from the no-login link → buyer approval requests. */

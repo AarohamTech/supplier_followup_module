@@ -7,6 +7,7 @@ requests for POs whose owner_emp_code is the employee's.
 """
 from __future__ import annotations
 
+import logging
 from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,8 +26,11 @@ from ..schemas.commitment_request import (
     CommitmentRequestOut,
 )
 from ..services import commitment_approval_service as svc
+from ..services import commitment_notice_service
 from ..services import notification_service as notif
 from ..services.staff_scope import StaffScopeDep
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/commitment-approvals", tags=["commitment-approvals"])
 eportal_router = APIRouter(prefix="/api/eportal/commitment-approvals", tags=["commitment-approvals"])
@@ -102,6 +106,12 @@ def _decide(db: Session, ids: list[int], user: User, allowed: Callable[[Commitme
     db.commit()
     for req in decided:
         _notify_supplier(db, req)
+    # Email the supplier (approved / rejected + reason + link for a new date)
+    # and open a follow-up task for the buyer on each rejection.
+    try:
+        commitment_notice_service.after_decision(db, decided, user)
+    except Exception:  # noqa: BLE001 — the decision itself is already saved
+        log.exception("Commitment decision follow-ups failed")
     return res
 
 
@@ -146,7 +156,7 @@ def staff_reject(request_id: int, body: CommitmentRejectIn, db: Session = Depend
     if not body.reason.strip():
         raise HTTPException(400, "A reason is required to reject")
     return _decide(db, [request_id], user, _staff_allowed(db, scope),
-                   lambda r: svc.reject(db, r, user=user, reason=body.reason))
+                   lambda r: svc.reject(db, r, user=user, reason=body.reason, asked_date=body.asked_date))
 
 
 # ── Employee portal ───────────────────────────────────────────────────────────
@@ -173,4 +183,4 @@ def emp_reject(request_id: int, body: CommitmentRejectIn, db: Session = Depends(
     if not body.reason.strip():
         raise HTTPException(400, "A reason is required to reject")
     return _decide(db, [request_id], user, _emp_allowed(user),
-                   lambda r: svc.reject(db, r, user=user, reason=body.reason))
+                   lambda r: svc.reject(db, r, user=user, reason=body.reason, asked_date=body.asked_date))

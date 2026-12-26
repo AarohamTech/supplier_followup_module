@@ -88,6 +88,7 @@ class PortalPoMaterial(BaseModel):
     ordered_qty: Optional[float] = None
     inward_qty: Optional[float] = None
     pending_qty: Optional[float] = None
+    rate: Optional[float] = None             # PO rate per unit (the supplier's own price)
     receipt_status: Optional[str] = None
     po_date: Optional[datetime] = None
     shipment_date: Optional[datetime] = None
@@ -102,6 +103,8 @@ class PortalPoMaterial(BaseModel):
     frozen: bool = False
     pending_date: Optional[date] = None
     last_rejection_reason: Optional[str] = None
+    # Date the buyer asked for when rejecting (Yes / No answer on the link page).
+    asked_date: Optional[date] = None
     history: list["PortalCommitmentHistory"] = Field(default_factory=list)
 
 

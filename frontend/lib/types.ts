@@ -1833,6 +1833,7 @@ export interface PortalPoMaterial {
   ordered_qty?: number | null;
   inward_qty?: number | null;
   pending_qty?: number | null;
+  rate?: number | null;
   receipt_status?: string | null;
   po_date?: string | null;
   shipment_date?: string | null;
@@ -1846,6 +1847,8 @@ export interface PortalPoMaterial {
   frozen?: boolean;
   pending_date?: string | null;
   last_rejection_reason?: string | null;
+  // Date the buyer asked for when rejecting: the supplier answers Yes / No.
+  asked_date?: string | null;
   history?: PortalCommitmentHistory[];
 }
 
@@ -1893,6 +1896,7 @@ export interface CommitmentRequest {
   decided_by?: string | null;
   decided_at?: string | null;
   decision_reason?: string | null;
+  asked_date?: string | null;
   moved_days?: number | null;
   late_days?: number | null;
 }

@@ -59,3 +59,6 @@ class CommitmentRequest(Base):
     decided_by: Mapped[str | None] = mapped_column(String(255))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     decision_reason: Mapped[str | None] = mapped_column(Text)
+    # On a rejection the buyer may give the date we need instead. The supplier
+    # then only answers Yes (approved at once) or No (sends their own date).
+    asked_date: Mapped[date | None] = mapped_column(Date)

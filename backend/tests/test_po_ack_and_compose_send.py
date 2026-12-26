@@ -405,6 +405,14 @@ class PoAckCommitmentLinkTests(unittest.TestCase):
         self.patch.stop()
         self.engine.dispose()
 
+    def _acknowledge(self):
+        from starlette.requests import Request
+
+        self.po_ack.public_acknowledge(self.tok, Request({
+            "type": "http", "method": "POST", "path": "/", "query_string": b"",
+            "headers": [], "client": ("127.0.0.1", 1),
+        }))
+
     def test_materials_lists_only_this_suppliers_lines(self):
         rows = self.po_ack.public_materials(self.tok)
         names = {r.material_name for r in rows}
@@ -422,6 +430,11 @@ class PoAckCommitmentLinkTests(unittest.TestCase):
             # Another supplier's line in the body is ignored, not saved.
             PortalCommitmentItem(procurement_record_id=other.id, commitment_date="2027-01-20"),
         ])
+        # Dates are only taken once the PO is acknowledged.
+        with self.assertRaises(HTTPException) as ctx:
+            self.po_ack.public_commitments(self.tok, payload)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self._acknowledge()
         rows = self.po_ack.public_commitments(self.tok, payload)
         db = self.Session()
         reqs = db.scalars(select(CommitmentRequest)).all()
@@ -438,6 +451,52 @@ class PoAckCommitmentLinkTests(unittest.TestCase):
         db = self.Session()
         self.assertEqual(len(db.scalars(select(CommitmentRequest)).all()), 1)
         db.close()
+
+    def test_yes_to_the_buyers_date_is_approved_at_once(self):
+        from datetime import date, timedelta
+
+        from app.models import CommunicationTask
+        from app.models.commitment_request import CommitmentRequest
+        from app.routers.po_ack import AcceptDateIn
+        from app.schemas.portal import PortalCommitmentItem, PortalCommitmentSubmit
+        from app.services import commitment_approval_service as svc
+        from app.services import commitment_notice_service
+
+        own = self.recs[0]
+        self._acknowledge()
+        self.po_ack.public_commitments(self.tok, PortalCommitmentSubmit(items=[
+            PortalCommitmentItem(procurement_record_id=own.id, commitment_date="2027-03-01")]))
+        db = self.Session()
+        buyer = db.scalars(select(User).where(User.email == "owner@hariom.in")).one()
+        req = db.scalars(select(CommitmentRequest)).one()
+        with self.assertRaises(svc.CommitmentError):  # the date we need cannot be past
+            svc.reject(db, req, user=buyer, reason="x", asked_date=date.today() - timedelta(days=1))
+        need = date.today() + timedelta(days=10)
+        svc.reject(db, req, user=buyer, reason="Customer line needs it earlier", asked_date=need)
+        db.commit()
+        commitment_notice_service.after_decision(db, [req], buyer)  # opens the buyer task
+        db.close()
+        rows = self.po_ack.public_materials(self.tok)
+        line = next(r for r in rows if r.procurement_record_id == own.id)
+        self.assertEqual((line.approval_state, line.asked_date), ("REJECTED", need))
+
+        rows = self.po_ack.public_accept_date(self.tok, AcceptDateIn(procurement_record_id=own.id))
+        line = next(r for r in rows if r.procurement_record_id == own.id)
+        self.assertEqual(line.approval_state, "APPROVED")
+        self.assertTrue(line.frozen)
+        db = self.Session()
+        self.assertEqual(db.get(ProcurementRecord, own.id).commitment_date.date()
+                         if hasattr(db.get(ProcurementRecord, own.id).commitment_date, "date")
+                         else db.get(ProcurementRecord, own.id).commitment_date, need)
+        last = db.scalars(select(CommitmentRequest).order_by(CommitmentRequest.id.desc())).first()
+        self.assertEqual((last.status, last.source, last.decided_by_user_id), ("APPROVED", "LINK", buyer.id))
+        task = db.scalars(select(CommunicationTask)).one()
+        self.assertEqual(task.status, "DONE")  # the "call the supplier" task is answered
+        db.close()
+        # Answering again is refused: nothing is waiting any more.
+        with self.assertRaises(HTTPException) as ctx:
+            self.po_ack.public_accept_date(self.tok, AcceptDateIn(procurement_record_id=own.id))
+        self.assertEqual(ctx.exception.status_code, 400)
 
     def test_bad_token_is_refused(self):
         from app.schemas.portal import PortalCommitmentSubmit
@@ -470,6 +529,109 @@ class PoAckCommitmentLinkTests(unittest.TestCase):
             html = pfm._po_body_html(base, "<table></table>", "")
         self.assertIn("https://h.example/portal/pos/000449", html)
         self.assertIn("secure supplier portal", html)
+
+
+class CommitmentDecisionFollowupTests(unittest.TestCase):
+    """After Approve / Reject: supplier email, buyer task, follow-up mail rules."""
+
+    def setUp(self):
+        from app.models import SupplierEmail
+        from app.services import commitment_approval_service as svc
+
+        self.svc = svc
+        self.engine = create_engine("sqlite:///:memory:", future=True,
+                                    connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(bind=self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, expire_on_commit=False)
+        self.db = self.Session()
+        seeded = _seed_po(self.db)
+        self.recs, self.buyer = seeded["recs"], seeded["owner"]
+        self.db.add(SupplierEmail(supplier_id=seeded["supplier"].id, supplier_name="Vedant Tools Pvt Ltd", to_emails=["sales@vedant.example"],
+                                  cc_emails=[], bcc_emails=[], escalation_emails=[], is_active=True))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def _request(self, rec, day):
+        from datetime import date
+
+        req = self.svc.submit_from_portal(
+            self.db, rec, user=None, supplier_id=None, proposed_date=date(2027, 1, day),
+            proposed_qty=None, supplier_status="CONFIRMED", supplier_remark=None,
+            source="LINK", requested_by="Vedant (email link)",
+        )
+        self.db.commit()
+        return req
+
+    def test_reject_emails_the_supplier_and_opens_a_buyer_task(self):
+        from app.services import commitment_notice_service
+
+        req = self._request(self.recs[0], 15)
+        self.svc.reject(self.db, req, user=self.buyer, reason="Too late, need it by 5 Jan")
+        self.db.commit()
+        with patch.object(po_ack_service.settings, "APP_BASE_URL", "https://h.example"):
+            out = commitment_notice_service.after_decision(self.db, [req], self.buyer)
+        self.assertEqual(out, {"mails": 1, "tasks": 1})
+        msg = self.db.scalars(select(CommunicationMessage)).one()
+        self.assertEqual(msg.mail_type, "COMMITMENT_DECISION")
+        self.assertEqual(msg.to_emails, ["sales@vedant.example"])
+        self.assertIn("not accepted", msg.subject)
+        self.assertIn("Too late, need it by 5 Jan", msg.body_html)
+        self.assertIn("https://h.example/po-ack/", msg.body_html)
+        from app.models import CommunicationTask
+
+        task = self.db.scalars(select(CommunicationTask)).one()
+        self.assertEqual(task.assigned_to_user_id, self.buyer.id)
+        self.assertIn("Date rejected", task.title)
+        self.assertIn("Too late", task.description)
+
+    def test_reject_with_a_date_we_need_asks_yes_or_no(self):
+        from datetime import date, timedelta
+
+        from app.services import commitment_notice_service
+
+        req = self._request(self.recs[0], 15)
+        need = date.today() + timedelta(days=5)
+        self.svc.reject(self.db, req, user=self.buyer, reason="Need earlier", asked_date=need)
+        self.db.commit()
+        with patch.object(po_ack_service.settings, "APP_BASE_URL", "https://h.example"):
+            commitment_notice_service.after_decision(self.db, [req], self.buyer)
+        html = self.db.scalars(select(CommunicationMessage)).one().body_html
+        self.assertIn("Can you dispatch by", html)
+        self.assertIn(f"?answer=yes&amp;line={self.recs[0].id}#dates", html)
+        self.assertIn(f"?answer=no&amp;line={self.recs[0].id}#dates", html)
+
+    def test_approve_emails_the_supplier_without_a_task(self):
+        from app.models import CommunicationTask
+        from app.services import commitment_notice_service
+
+        req = self._request(self.recs[0], 15)
+        self.svc.approve(self.db, req, user=self.buyer)
+        self.db.commit()
+        out = commitment_notice_service.after_decision(self.db, [req], self.buyer)
+        self.assertEqual(out, {"mails": 1, "tasks": 0})
+        self.assertIn("approved", self.db.scalars(select(CommunicationMessage)).one().subject)
+        self.assertEqual(self.db.scalars(select(CommunicationTask)).all(), [])
+
+    def test_followup_pauses_while_dates_wait_and_shows_rejections(self):
+        from app.services import po_followup_mail_service as pfm
+
+        rec = self.recs[0]
+        mats = [{"procurement_record_id": rec.id, "commitment": None}]
+        self.assertFalse(pfm._waiting_or_committed(self.db, mats, [rec.id]))
+        req = self._request(rec, 15)
+        self.assertTrue(pfm._waiting_or_committed(self.db, mats, [rec.id]))  # paused
+        self.svc.reject(self.db, req, user=self.buyer, reason="Need earlier")
+        self.db.commit()
+        self.assertFalse(pfm._waiting_or_committed(self.db, mats, [rec.id]))  # due again
+        lines = pfm._rejected_lines(self.db, [rec.id])
+        self.assertEqual([(r["material_name"], r["reason"]) for r in lines], [("Bolt M8", "Need earlier")])
+        html = pfm._po_body_html({"supplier_name": "Vedant", "supplier_po_no": "000449",
+                                  "rejected_lines": lines}, "<table></table>", "")
+        self.assertIn("Need earlier", html)
+        self.assertIn("please send a new date", html)
 
 
 if __name__ == "__main__":
