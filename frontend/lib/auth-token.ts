@@ -1,6 +1,6 @@
 // Tiny token store shared by the API client and the auth context.
 // Kept dependency-free to avoid import cycles (api.ts ↔ auth.tsx).
-const TOKEN_KEY = "sfa_token";
+export const TOKEN_KEY = "sfa_token";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;

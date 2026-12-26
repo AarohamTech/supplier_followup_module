@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { AuthUser, CompanyBrief, Role } from "./types";
 import { api } from "./api";
-import { getToken, setToken } from "./auth-token";
+import { getToken, setToken, TOKEN_KEY } from "./auth-token";
 
 // "account" has exactly the same rank (and so the same access) as "user".
 const ROLE_RANK: Record<Role, number> = { viewer: 1, user: 2, account: 2, manager: 3, admin: 4 };
@@ -116,6 +116,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // One login per browser: the token lives in localStorage, shared by every
+  // tab. When another tab logs in as someone else (e.g. a supplier portal
+  // account) or logs out, this tab would keep showing the old screens while
+  // its API calls go out as the new account ("403 Internal endpoint — not
+  // available to portal accounts"). Reload so the tab shows who is logged in.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_KEY && e.oldValue !== e.newValue) window.location.reload();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const login = useCallback(
     async (identifier: string, password: string, companyCode?: string) => {
